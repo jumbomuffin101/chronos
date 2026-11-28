@@ -63,6 +63,7 @@ class RestrictedReplay final {
         Authorized,
         Installed,
         Refused,
+        Unavailable,
         FailedStop
     };
 
@@ -76,6 +77,8 @@ class RestrictedReplay final {
         : RestrictedReplay(capacity) {
         if (std::all_of(identity.begin(), identity.end(), [](auto value) { return value == 0; }))
             throw std::invalid_argument("zero authorization identity");
+        const auto initial = state_->canonical_isolated_state();
+        initial_state_identity_ = journal::sha256(initial);
         authorized_mode_ = true;
         authorization_identity_ = identity;
     }
@@ -182,8 +185,16 @@ class RestrictedReplay final {
         WrongPrefix,
         WrongCommand,
         WrongCanonicalState,
+        WrongRecordDigest,
+        WrongInitialState,
         WrongLength,
-        ReplayedDecision
+        ReplayedDecision,
+        WrongAuthority,
+        WrongOwner,
+        DoubleAuthorization,
+        UnavailableBefore,
+        UnavailableAfter,
+        AuthorityException
     };
     void authorization_fault_for_test(AuthorizationFaultForTest fault) {
         require_owner();
@@ -193,6 +204,27 @@ class RestrictedReplay final {
             authorization_state_ == AuthorizationState::Authorized)
             throw std::logic_error("authorization fault unavailable");
         authorization_fault_ = fault;
+    }
+    void authorization_hook_for_test(void (*hook)(void *), void *context) {
+        require_owner();
+        if (!authorized_mode_ || authorization_state_ == AuthorizationState::FailedStop ||
+            authorization_state_ == AuthorizationState::Preparing ||
+            authorization_state_ == AuthorizationState::AwaitingDecision ||
+            authorization_state_ == AuthorizationState::Authorized)
+            throw std::logic_error("authorization hook unavailable");
+        authority_hook_for_test_ = hook;
+        authority_hook_context_for_test_ = context;
+    }
+    void authorization_other_owner_for_test(const RestrictedReplay &other) {
+        require_owner();
+        other.require_owner();
+        if (!authorized_mode_ || &other == this ||
+            authorization_state_ == AuthorizationState::FailedStop ||
+            authorization_state_ == AuthorizationState::Preparing ||
+            authorization_state_ == AuthorizationState::AwaitingDecision ||
+            authorization_state_ == AuthorizationState::Authorized)
+            throw std::logic_error("cross-owner test unavailable");
+        other_owner_for_test_ = &other;
     }
     [[nodiscard]] std::array<std::uint8_t, 32> authorization_prefix_for_test() const {
         require_owner();
@@ -221,18 +253,82 @@ class RestrictedReplay final {
     }
 
   private:
-    struct AuthorizationDecision {
-        std::size_t length;
-        std::array<std::uint8_t, 32> digest;
+    using AuthorizationDigest = std::array<std::uint8_t, 32>;
+    enum class AuthorityResult { Authorized, RefusedBeforeCommit, Ambiguous, Invalid, Unavailable };
+    struct AuthorizationRequest {
+        const RestrictedReplay *owner;
+        std::span<const std::uint8_t> bytes;
+        AuthorizationDigest digest;
     };
+    class OwnerAuthority;
+    class AuthorizationSession final {
+      public:
+        AuthorizationSession(const RestrictedReplay &owner, const OwnerAuthority &authority,
+                             AuthorizationDigest digest, std::size_t length) noexcept
+            : owner_(&owner), authority_(&authority), digest_(digest), length_(length) {}
+        AuthorizationSession(const AuthorizationSession &) = delete;
+        AuthorizationSession &operator=(const AuthorizationSession &) = delete;
+        [[nodiscard]] bool consume(const RestrictedReplay &owner, const OwnerAuthority &authority,
+                                   AuthorizationDigest digest, std::size_t length) noexcept {
+            if (consumed_ || owner_ != &owner || authority_ != &authority || digest_ != digest ||
+                length_ != length)
+                return false;
+            consumed_ = true;
+            return true;
+        }
+
+      private:
+        const RestrictedReplay *owner_;
+        const OwnerAuthority *authority_;
+        AuthorizationDigest digest_;
+        std::size_t length_;
+        bool consumed_ = false;
+    };
+    struct AuthorizationDecision {
+        AuthorityResult result;
+        const RestrictedReplay *owner;
+        const OwnerAuthority *authority;
+        std::size_t length;
+        AuthorizationDigest digest;
+        AuthorizationDecision(AuthorityResult r, const RestrictedReplay *o, const OwnerAuthority *a,
+                              std::size_t n, AuthorizationDigest d) noexcept
+            : result(r), owner(o), authority(a), length(n), digest(d) {}
+        AuthorizationDecision(const AuthorizationDecision &) = delete;
+        AuthorizationDecision &operator=(const AuthorizationDecision &) = delete;
+        AuthorizationDecision(AuthorizationDecision &&) = delete;
+        AuthorizationDecision &operator=(AuthorizationDecision &&) = delete;
+    };
+    static_assert(!std::is_copy_constructible_v<AuthorizationSession>);
+    static_assert(!std::is_move_constructible_v<AuthorizationSession>);
+    static_assert(!std::is_copy_constructible_v<AuthorizationDecision>);
+    static_assert(!std::is_move_constructible_v<AuthorizationDecision>);
     // Closed implementation: callers cannot supply decisions or substitute an
     // authority. This decision source intentionally has no storage semantics.
-    class InMemoryAuthority final {
+    class OwnerAuthority final {
       public:
-        [[nodiscard]] AuthorizationDecision
-        decide(std::span<const std::uint8_t> bytes) const noexcept {
-            return {bytes.size(), journal::sha256(bytes)};
+        explicit OwnerAuthority(const RestrictedReplay &owner) noexcept : owner_(&owner) {}
+        OwnerAuthority(const OwnerAuthority &) = delete;
+        OwnerAuthority &operator=(const OwnerAuthority &) = delete;
+        [[nodiscard]] AuthorizationDecision decide(const AuthorizationRequest &request) const {
+            auto result =
+                request.owner == owner_ ? AuthorityResult::Authorized : AuthorityResult::Invalid;
+#ifdef CHRONOS_TEST_ID_SEAM
+            if (owner_->authority_hook_for_test_)
+                owner_->authority_hook_for_test_(owner_->authority_hook_context_for_test_);
+            if (owner_->authorization_fault_ == AuthorizationFaultForTest::Refuse)
+                result = AuthorityResult::RefusedBeforeCommit;
+            if (owner_->authorization_fault_ == AuthorizationFaultForTest::Ambiguous)
+                result = AuthorityResult::Ambiguous;
+            if (owner_->authorization_fault_ == AuthorizationFaultForTest::UnavailableAfter)
+                result = AuthorityResult::Unavailable;
+            if (owner_->authorization_fault_ == AuthorizationFaultForTest::AuthorityException)
+                throw std::logic_error("simulated authority exception");
+#endif
+            return {result, owner_, this, request.bytes.size(), journal::sha256(request.bytes)};
         }
+
+      private:
+        const RestrictedReplay *owner_;
     };
     // The only authority in this milestone is this sealed in-memory decision
     // source. No externally supplied token, callback or persistence is used.
@@ -241,11 +337,11 @@ class RestrictedReplay final {
         constexpr std::size_t limit = 140000;
         authorization_state_ = AuthorizationState::Preparing;
         try {
-            if (record.legacy.size() > limit - 256 ||
-                record.canonical.size() > limit - 256 - record.legacy.size())
+            if (record.legacy.size() > limit - 400 ||
+                record.canonical.size() > limit - 400 - record.legacy.size())
                 throw std::length_error("authorization request capacity");
-            request.reserve(256 + record.legacy.size() + record.canonical.size());
-            put(request, 0x4348524155544832ULL);
+            request.reserve(400 + record.legacy.size() + record.canonical.size());
+            put(request, 0x4348524155544833ULL);
             request.insert(request.end(), authorization_identity_.begin(),
                            authorization_identity_.end());
             // Fixed restricted configuration plus the per-owner capacity.
@@ -265,6 +361,16 @@ class RestrictedReplay final {
             request.insert(request.end(), record.legacy.begin(), record.legacy.end());
             put(request, record.canonical.size());
             request.insert(request.end(), record.canonical.begin(), record.canonical.end());
+            const auto config =
+                journal::sha256(std::span<const std::uint8_t>(request).subspan(24, 40));
+            const auto record_digest = journal::sha256(record.legacy);
+            const auto state_digest = journal::sha256(record.canonical);
+            put(request, 1); // authorization schema
+            request.insert(request.end(), config.begin(), config.end());
+            request.insert(request.end(), initial_state_identity_.begin(),
+                           initial_state_identity_.end());
+            request.insert(request.end(), record_digest.begin(), record_digest.end());
+            request.insert(request.end(), state_digest.begin(), state_digest.end());
             if (request.size() > limit)
                 throw std::length_error("authorization request capacity");
         } catch (...) {
@@ -274,6 +380,14 @@ class RestrictedReplay final {
             throw;
         }
         const auto expected = journal::sha256(request);
+        const AuthorizationRequest immutable{this, request, expected};
+        AuthorizationSession session(*this, authority_, expected, request.size());
+#ifdef CHRONOS_TEST_ID_SEAM
+        if (authorization_fault_ == AuthorizationFaultForTest::UnavailableBefore) {
+            authorization_state_ = AuthorizationState::Unavailable;
+            return false;
+        }
+#endif
         authorization_state_ = AuthorizationState::AwaitingDecision;
 #ifdef CHRONOS_TEST_ID_SEAM
         // Simulate a decision made on different bytes, after binding the owner request.
@@ -288,18 +402,22 @@ class RestrictedReplay final {
         if (authorization_fault_ == AuthorizationFaultForTest::WrongCommand)
             request[104] ^= 1;
         if (authorization_fault_ == AuthorizationFaultForTest::WrongCanonicalState)
-            request.back() ^= 1;
+            request[request.size() - 137] ^= 1; // final byte of canonical state
+        if (authorization_fault_ == AuthorizationFaultForTest::WrongRecordDigest)
+            request[request.size() - 64] ^= 1;
+        if (authorization_fault_ == AuthorizationFaultForTest::WrongInitialState)
+            request[request.size() - 96] ^= 1;
 #endif
-        auto decision = authority_.decide(request);
+        auto decision = [&]() -> AuthorizationDecision {
+            try {
+                return authority_.decide(immutable);
+            } catch (...) {
+                authorization_state_ = AuthorizationState::FailedStop;
+                throw;
+            }
+        }();
 #ifdef CHRONOS_TEST_ID_SEAM
-        if (authorization_fault_ == AuthorizationFaultForTest::Refuse) {
-            authorization_state_ = AuthorizationState::Refused;
-            return false;
-        }
-        if (authorization_fault_ == AuthorizationFaultForTest::Ambiguous) {
-            authorization_state_ = AuthorizationState::FailedStop;
-            throw std::logic_error("ambiguous authorization decision");
-        }
+        OwnerAuthority other_authority(*this);
         if (authorization_fault_ == AuthorizationFaultForTest::DigestMismatch)
             decision.digest[0] ^= 1;
         if (authorization_fault_ == AuthorizationFaultForTest::WrongLength)
@@ -308,11 +426,27 @@ class RestrictedReplay final {
             decision.digest = last_decision_for_test_;
             decision.length = last_length_for_test_;
         }
+        if (authorization_fault_ == AuthorizationFaultForTest::WrongAuthority)
+            decision.authority = &other_authority;
+        if (authorization_fault_ == AuthorizationFaultForTest::WrongOwner)
+            decision.owner = other_owner_for_test_;
+        if (authorization_fault_ == AuthorizationFaultForTest::DoubleAuthorization)
+            static_cast<void>(session.consume(*this, authority_, expected, request.size()));
 #endif
-        if (decision.length != request.size() || decision.digest != expected ||
+        if (decision.owner != this || decision.authority != &authority_ ||
+            !session.consume(*this, authority_, decision.digest, decision.length) ||
+            decision.length != request.size() || decision.digest != expected ||
             journal::sha256(request) != expected) {
             authorization_state_ = AuthorizationState::FailedStop;
             throw std::logic_error("invalid authorization decision");
+        }
+        if (decision.result == AuthorityResult::RefusedBeforeCommit) {
+            authorization_state_ = AuthorizationState::Refused;
+            return false;
+        }
+        if (decision.result != AuthorityResult::Authorized) {
+            authorization_state_ = AuthorizationState::FailedStop;
+            throw std::logic_error("authorization outcome uncertain or invalid");
         }
         pending_prefix_ = expected;
         authorization_state_ = AuthorizationState::Authorized;
@@ -491,8 +625,9 @@ class RestrictedReplay final {
     std::size_t canonical_limit_ = 65536;
     std::array<std::unique_ptr<InstalledRecord>, max_operations> records_{};
     bool authorized_mode_ = false;
-    InMemoryAuthority authority_{};
+    OwnerAuthority authority_{*this};
     AuthorizationIdentity authorization_identity_{};
+    AuthorizationDigest initial_state_identity_{};
     AuthorizationState authorization_state_ = AuthorizationState::Idle;
     std::array<std::uint8_t, 32> authorization_prefix_{};
     std::array<std::uint8_t, 32> pending_prefix_{};
@@ -500,6 +635,9 @@ class RestrictedReplay final {
     AuthorizationFaultForTest authorization_fault_ = AuthorizationFaultForTest::None;
     std::array<std::uint8_t, 32> last_decision_for_test_{};
     std::size_t last_length_for_test_ = 0;
+    void (*authority_hook_for_test_)(void *) = nullptr;
+    void *authority_hook_context_for_test_ = nullptr;
+    const RestrictedReplay *other_owner_for_test_ = nullptr;
 #endif
 };
 } // namespace chronos::exchange

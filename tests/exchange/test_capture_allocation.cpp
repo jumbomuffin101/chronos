@@ -425,13 +425,22 @@ TEST(PublicCaptureAllocation, RecorderInMemoryAuthorizationRefusesOrFailsStopped
           R::AuthorizationFaultForTest::WrongSequence, R::AuthorizationFaultForTest::WrongPrefix,
           R::AuthorizationFaultForTest::WrongCommand,
           R::AuthorizationFaultForTest::WrongCanonicalState,
-          R::AuthorizationFaultForTest::WrongLength}) {
+          R::AuthorizationFaultForTest::WrongRecordDigest,
+          R::AuthorizationFaultForTest::WrongInitialState,
+          R::AuthorizationFaultForTest::WrongLength, R::AuthorizationFaultForTest::WrongAuthority,
+          R::AuthorizationFaultForTest::DoubleAuthorization,
+          R::AuthorizationFaultForTest::UnavailableBefore,
+          R::AuthorizationFaultForTest::UnavailableAfter,
+          R::AuthorizationFaultForTest::AuthorityException}) {
         R gated(R::InMemoryAuthorization{}, id);
         const auto before = gated.exact_state();
         gated.authorization_fault_for_test(fault);
-        if (fault == R::AuthorizationFaultForTest::Refuse) {
+        if (fault == R::AuthorizationFaultForTest::Refuse ||
+            fault == R::AuthorizationFaultForTest::UnavailableBefore) {
             EXPECT_FALSE(gated.apply(open).committed);
-            EXPECT_EQ(gated.authorization_state(), R::AuthorizationState::Refused);
+            EXPECT_EQ(gated.authorization_state(), fault == R::AuthorizationFaultForTest::Refuse
+                                                       ? R::AuthorizationState::Refused
+                                                       : R::AuthorizationState::Unavailable);
         } else {
             EXPECT_THROW(static_cast<void>(gated.apply(open)), std::logic_error);
             EXPECT_EQ(gated.authorization_state(), R::AuthorizationState::FailedStop);
@@ -521,6 +530,7 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationPrefixMatchesIndependentEncod
     id[0] = 1;
     R owner(R::InMemoryAuthorization{}, id);
     std::array<std::uint8_t, 32> expected{};
+    const auto initial = chronos::journal::sha256(owner.canonical_state());
     const auto append = [](R::Bytes &bytes, std::uint64_t value) {
         for (unsigned shift = 64; shift > 0; shift -= 8)
             bytes.push_back(static_cast<std::uint8_t>(value >> (shift - 8)));
@@ -533,7 +543,7 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationPrefixMatchesIndependentEncod
         const auto records = owner.records();
         const auto canonical = owner.recorded_canonical(owner.size() - 1);
         R::Bytes request;
-        append(request, 0x4348524155544832ULL);
+        append(request, 0x4348524155544833ULL);
         request.insert(request.end(), id.begin(), id.end());
         for (auto config : {16ULL, 128ULL, 128ULL, 128ULL, 128ULL})
             append(request, config);
@@ -547,6 +557,13 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationPrefixMatchesIndependentEncod
         request.insert(request.end(), records.back().begin(), records.back().end());
         append(request, canonical.size());
         request.insert(request.end(), canonical.begin(), canonical.end());
+        const auto config =
+            chronos::journal::sha256(std::span<const std::uint8_t>(request).subspan(24, 40));
+        const auto legacy_digest = chronos::journal::sha256(records.back());
+        const auto canonical_digest = chronos::journal::sha256(canonical);
+        append(request, 1);
+        for (const auto &digest : {config, initial, legacy_digest, canonical_digest})
+            request.insert(request.end(), digest.begin(), digest.end());
         expected = chronos::journal::sha256(request);
         EXPECT_EQ(owner.authorization_prefix_for_test(), expected);
     }
@@ -571,6 +588,62 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationRejectsReplayedPriorDecision)
     EXPECT_EQ(owner.authorization_prefix_for_test(), prefix);
     EXPECT_EQ(owner.size(), 1U);
     EXPECT_THROW(static_cast<void>(owner.apply(op)), std::logic_error);
+}
+
+TEST(PublicCaptureAllocation, OwnerAuthorityRejectsReentrancyAndFailsStoppedOnException) {
+    using R = chronos::exchange::RestrictedReplay;
+    R::AuthorizationIdentity id{};
+    id[0] = 1;
+    R owner(R::InMemoryAuthorization{}, id);
+    struct Context {
+        R *owner;
+        bool rejected;
+    } context{&owner, false};
+    owner.authorization_hook_for_test(
+        [](void *opaque) {
+            auto &ctx = *static_cast<Context *>(opaque);
+            R::Operation nested{R::Kind::Open};
+            nested.args[0] = 2;
+            try {
+                static_cast<void>(ctx.owner->apply(nested));
+            } catch (const std::logic_error &) {
+                ctx.rejected = true;
+            }
+        },
+        &context);
+    R::Operation open{R::Kind::Open};
+    open.args[0] = 1;
+    ASSERT_TRUE(owner.apply(open).committed);
+    EXPECT_TRUE(context.rejected);
+    EXPECT_EQ(owner.size(), 1U);
+    const auto before = owner.exact_state();
+    owner.authorization_hook_for_test(
+        [](void *) { throw std::runtime_error("test authority failure"); }, nullptr);
+    open.args[0] = 3;
+    EXPECT_THROW(static_cast<void>(owner.apply(open)), std::runtime_error);
+    EXPECT_EQ(owner.authorization_state(), R::AuthorizationState::FailedStop);
+    EXPECT_EQ(owner.exact_state(), before);
+    EXPECT_EQ(owner.size(), 1U);
+    EXPECT_THROW(static_cast<void>(owner.apply(open)), std::logic_error);
+}
+
+TEST(PublicCaptureAllocation, OwnerAuthorityRejectsDecisionFromDifferentRecorder) {
+    using R = chronos::exchange::RestrictedReplay;
+    R::AuthorizationIdentity identity{};
+    identity[0] = 1;
+    R owner(R::InMemoryAuthorization{}, identity);
+    R other(R::InMemoryAuthorization{}, identity);
+    const auto before = owner.exact_state();
+    owner.authorization_other_owner_for_test(other);
+    owner.authorization_fault_for_test(R::AuthorizationFaultForTest::WrongOwner);
+    R::Operation open{R::Kind::Open};
+    open.args[0] = 1;
+    EXPECT_THROW(static_cast<void>(owner.apply(open)), std::logic_error);
+    EXPECT_EQ(owner.authorization_state(), R::AuthorizationState::FailedStop);
+    EXPECT_EQ(owner.exact_state(), before);
+    EXPECT_EQ(owner.size(), 0U);
+    EXPECT_EQ(other.size(), 0U);
+    EXPECT_TRUE(other.apply(open).committed);
 }
 
 TEST(PublicCaptureAllocation, RecorderAuthorizationDifferentialTradingHistory) {
