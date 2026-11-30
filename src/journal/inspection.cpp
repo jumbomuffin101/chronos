@@ -97,6 +97,51 @@ std::array<std::uint8_t, 32> sha256(std::span<const std::uint8_t> data) noexcept
     return result;
 }
 
+bool Sha256Stream::update(std::span<const std::uint8_t> data) noexcept {
+    constexpr auto limit = std::numeric_limits<std::uint64_t>::max() / 8;
+    if (data.size() > limit - bytes_)
+        return false;
+    bytes_ += data.size();
+    if (used_ != 0) {
+        const auto take = std::min(data.size(), pending_.size() - used_);
+        std::copy_n(data.begin(), take, pending_.begin() + static_cast<std::ptrdiff_t>(used_));
+        used_ += take;
+        data = data.subspan(take);
+        if (used_ == pending_.size()) {
+            block(state_, pending_.data());
+            used_ = 0;
+        }
+        if (used_ != 0)
+            return true;
+    }
+    while (data.size() >= pending_.size()) {
+        block(state_, data.data());
+        data = data.subspan(pending_.size());
+    }
+    std::copy(data.begin(), data.end(), pending_.begin());
+    used_ = data.size();
+    return true;
+}
+
+std::array<std::uint8_t, 32> Sha256Stream::finish() const noexcept {
+    auto state = state_;
+    std::array<std::uint8_t, 128> tail{};
+    std::copy_n(pending_.begin(), used_, tail.begin());
+    tail[used_] = 0x80;
+    const std::size_t length = used_ < 56 ? 64 : 128;
+    const auto bits = bytes_ * 8;
+    for (std::size_t i = 0; i < 8; ++i)
+        tail[length - 1 - i] = static_cast<std::uint8_t>(bits >> (8 * i));
+    block(state, tail.data());
+    if (length == 128)
+        block(state, tail.data() + 64);
+    std::array<std::uint8_t, 32> result{};
+    for (std::size_t i = 0; i < state.size(); ++i)
+        for (std::size_t j = 0; j < 4; ++j)
+            result[i * 4 + j] = static_cast<std::uint8_t>(state[i] >> (24 - 8 * j));
+    return result;
+}
+
 Inspection inspect(std::istream &journal, std::istream &manifest) {
     Inspection result;
     const auto fail = [&](const char *error) {

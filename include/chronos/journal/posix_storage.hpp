@@ -77,6 +77,28 @@ struct Inspection {
 [[nodiscard]] Inspection inspect_prefix(std::span<const std::uint8_t> journal,
                                         std::span<const std::uint8_t> manifest);
 
+enum class ReopenStatus {
+    Verified,
+    Unsupported,
+    Invalid,
+    IdentityMismatch,
+    Conflict,
+    Ambiguous,
+    IoError
+};
+struct ReopenResult {
+    ReopenStatus status = ReopenStatus::IoError;
+    Identity identity{};
+    Boundary boundary{};
+    std::uint64_t journal_bytes = 0;
+    std::uint64_t tail_bytes = 0;
+    int error_number = 0;
+};
+// Acquires a shared advisory directory lock and scans the committed prefix
+// without modifying storage. A non-empty tail is opaque and never promoted.
+[[nodiscard]] ReopenResult reopen_read_only(const std::filesystem::path &directory,
+                                            const Identity *expected = nullptr);
+
 // Linux-only experimental writer. Creation is exclusive and never opens an
 // existing history. No recovery, recorder authorization or exchange output.
 class Writer final {
@@ -140,6 +162,16 @@ void set_fault_for_test(FaultPoint point, FaultAction action) noexcept;
 void clear_fault_for_test() noexcept;
 void set_crash_point_for_test(CrashPoint point) noexcept;
 void set_preparation_hook_for_test(void (*hook)(void *), void *context) noexcept;
+enum class ReopenReadFault { None, Error, InterruptOnce, Allocation };
+struct ReopenTimingForTest {
+    std::uint64_t open_lock_stat_ns = 0, manifest_ns = 0, header_ns = 0;
+    std::uint64_t scan_reads_ns = 0, record_decode_crc_ns = 0, digest_ns = 0;
+};
+void enable_reopen_timing_for_test(bool enabled) noexcept;
+void reset_reopen_timing_for_test() noexcept;
+[[nodiscard]] ReopenTimingForTest reopen_timing_for_test() noexcept;
+void set_reopen_read_fault_for_test(ReopenReadFault fault) noexcept;
+void set_reopen_hook_for_test(void (*hook)(void *), void *context) noexcept;
 #endif
 
 } // namespace chronos::journal::posix_storage

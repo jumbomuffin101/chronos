@@ -682,6 +682,10 @@ TEST(StorageFormat, ProcessExitAtPublicationBoundariesPreservesInspectableManife
                              point == storage::CrashPoint::AfterDirectorySync ||
                              point == storage::CrashPoint::AfterPublication;
         EXPECT_EQ(inspected.boundary.lsn, renamed ? 1U : 0U);
+        const auto reopened = storage::reopen_read_only(temp.path());
+        EXPECT_EQ(reopened.status, storage::ReopenStatus::Verified);
+        EXPECT_EQ(reopened.boundary.lsn, renamed ? 1U : 0U);
+        EXPECT_EQ(reopened.tail_bytes, inspected.tail_bytes);
         const pid_t verifier = ::fork();
         ASSERT_GE(verifier, 0);
         if (verifier == 0) {

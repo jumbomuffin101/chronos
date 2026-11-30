@@ -77,6 +77,25 @@ TEST(JournalInspection, CryptographicAndChecksumKnownVectors) {
     EXPECT_EQ(sha256(std::span{reinterpret_cast<const std::uint8_t *>(abc.data()), abc.size()}),
               expected);
 }
+
+TEST(JournalInspection, IncrementalShaMatchesOneShotAcrossFragmentBoundaries) {
+    for (std::size_t size :
+         {std::size_t{0}, std::size_t{1}, std::size_t{55}, std::size_t{56}, std::size_t{63},
+          std::size_t{64}, std::size_t{65}, std::size_t{129}, std::size_t{4097}}) {
+        Bytes bytes(size);
+        for (std::size_t i = 0; i < size; ++i)
+            bytes[i] = static_cast<std::uint8_t>(i * 17);
+        for (std::size_t chunk :
+             {std::size_t{1}, std::size_t{7}, std::size_t{64}, std::size_t{127}}) {
+            Sha256Stream stream;
+            for (std::size_t offset = 0; offset < bytes.size(); offset += chunk)
+                ASSERT_TRUE(stream.update(
+                    std::span{bytes}.subspan(offset, std::min(chunk, bytes.size() - offset))));
+            EXPECT_EQ(stream.finish(), sha256(bytes));
+            EXPECT_EQ(stream.finish(), sha256(bytes));
+        }
+    }
+}
 TEST(JournalInspection, ValidatesBoundPrefixAndReportsOpaqueTail) {
     Fixture f;
     EXPECT_TRUE(f.run().ok);
