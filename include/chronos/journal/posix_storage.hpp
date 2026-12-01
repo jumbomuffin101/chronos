@@ -25,6 +25,11 @@ struct Boundary {
     std::uint64_t generation = 0;
     Digest prefix{};
 };
+// Explicit operator assertion: the supplied boundary is independently trusted
+// and any prior ambiguous storage failure has been resolved outside this API.
+struct ContinueClean {
+    Boundary trusted_boundary;
+};
 enum class State {
     Uninitialized,
     Ready,
@@ -105,6 +110,8 @@ class Writer final {
   public:
     Writer(const std::filesystem::path &directory, const Identity &identity,
            std::uint64_t size_limit = max_storage_size);
+    Writer(const std::filesystem::path &directory, const Identity &identity, ContinueClean approval,
+           std::uint64_t size_limit = max_storage_size);
     ~Writer() noexcept;
     Writer(const Writer &) = delete;
     Writer &operator=(const Writer &) = delete;
@@ -147,7 +154,9 @@ enum class CrashPoint {
     BeforeRename,
     AfterRename,
     AfterDirectorySync,
-    AfterPublication
+    AfterPublication,
+    BeforeContinuationLock,
+    AfterContinuationVerification
 };
 struct TimingForTest {
     std::uint64_t encode_ns = 0, append_ns = 0, journal_sync_ns = 0;
@@ -162,7 +171,7 @@ void set_fault_for_test(FaultPoint point, FaultAction action) noexcept;
 void clear_fault_for_test() noexcept;
 void set_crash_point_for_test(CrashPoint point) noexcept;
 void set_preparation_hook_for_test(void (*hook)(void *), void *context) noexcept;
-enum class ReopenReadFault { None, Error, InterruptOnce, Allocation };
+enum class ReopenReadFault { None, Error, InterruptOnce, Allocation, ShortOnce };
 struct ReopenTimingForTest {
     std::uint64_t open_lock_stat_ns = 0, manifest_ns = 0, header_ns = 0;
     std::uint64_t scan_reads_ns = 0, record_decode_crc_ns = 0, digest_ns = 0;

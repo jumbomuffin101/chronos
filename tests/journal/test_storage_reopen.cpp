@@ -364,3 +364,196 @@ TEST(StorageReopen, ScansMultipleLargeBoundedRecords) {
     EXPECT_GT(result.journal_bytes, 1024U * 1024U);
     EXPECT_EQ(result.tail_bytes, 0U);
 }
+
+TEST(StorageContinuation, CleanHistoryExtendsExactPrefixAndRejectsCompetingOwners) {
+    for (int count : {0, 1, 5}) {
+        Temp temp;
+        create(temp.path, count);
+        const auto path = temp.path / "chronos-stor01.journal";
+        const auto old = read_file(path);
+        const auto before = storage::reopen_read_only(temp.path, nullptr);
+        ASSERT_EQ(before.status, storage::ReopenStatus::Verified);
+        {
+            storage::Writer writer(temp.path, identity(), storage::ContinueClean{before.boundary});
+            EXPECT_EQ(storage::reopen_read_only(temp.path).status, storage::ReopenStatus::Conflict);
+            EXPECT_THROW(
+                storage::Writer(temp.path, identity(), storage::ContinueClean{before.boundary}),
+                std::exception);
+            const std::array<std::uint8_t, 1> command{7};
+            storage::Digest state{};
+            state[0] = 1;
+            const auto next = writer.append(command, command, state, false);
+            EXPECT_EQ(next.lsn, static_cast<std::uint64_t>(count + 1));
+            EXPECT_EQ(next.generation, before.boundary.generation + 1);
+        }
+        const auto after = storage::reopen_read_only(temp.path);
+        ASSERT_EQ(after.status, storage::ReopenStatus::Verified);
+        EXPECT_EQ(after.tail_bytes, 0U);
+        const auto bytes = read_file(path);
+        ASSERT_GE(bytes.size(), old.size());
+        EXPECT_TRUE(std::equal(old.begin(), old.end(), bytes.begin()));
+    }
+}
+
+TEST(StorageContinuation, RejectsTailWrongAnchorAndTemporaryManifestWithoutMutation) {
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        Temp temp;
+        create(temp.path, 1);
+        const auto journal = temp.path / "chronos-stor01.journal";
+        const auto manifest = temp.path / "chronos-stor01.manifest";
+        auto boundary = storage::reopen_read_only(temp.path).boundary;
+        if (scenario == 0) {
+            const std::array<std::uint8_t, 3> tail{1, 2, 3};
+            write_file(journal, tail, true);
+        } else if (scenario == 1) {
+            boundary.prefix[0] ^= 1;
+        } else {
+            const std::array<std::uint8_t, 1> byte{1};
+            write_file(temp.path / "chronos-stor01.manifest.tmp", byte);
+        }
+        const auto old_journal = read_file(journal), old_manifest = read_file(manifest);
+        EXPECT_THROW(storage::Writer(temp.path, identity(), storage::ContinueClean{boundary}),
+                     std::exception);
+        EXPECT_EQ(read_file(journal), old_journal);
+        EXPECT_EQ(read_file(manifest), old_manifest);
+    }
+}
+
+TEST(StorageContinuation, ResumedWriterCrashBoundariesRetainManifestControlledPrefix) {
+    for (auto point :
+         {storage::CrashPoint::BeforeContinuationLock,
+          storage::CrashPoint::AfterContinuationVerification, storage::CrashPoint::BeforeAppend,
+          storage::CrashPoint::AfterPrepare, storage::CrashPoint::AfterTerminal,
+          storage::CrashPoint::AfterJournalSync, storage::CrashPoint::BeforeRename,
+          storage::CrashPoint::AfterRename, storage::CrashPoint::AfterDirectorySync,
+          storage::CrashPoint::AfterPublication}) {
+        Temp temp;
+        create(temp.path, 1);
+        const auto previous = storage::reopen_read_only(temp.path).boundary;
+        const auto child = ::fork();
+        ASSERT_GE(child, 0);
+        if (child == 0) {
+            storage::set_crash_point_for_test(point);
+            storage::Writer writer(temp.path, identity(), storage::ContinueClean{previous});
+            const std::array<std::uint8_t, 1> data{7};
+            storage::Digest state{};
+            state[0] = 1;
+            static_cast<void>(writer.append(data, data, state, false));
+            ::_exit(1);
+        }
+        int status = 0;
+        ASSERT_EQ(::waitpid(child, &status, 0), child);
+        ASSERT_TRUE(WIFEXITED(status));
+        ASSERT_EQ(WEXITSTATUS(status), 86);
+        const auto result = storage::reopen_read_only(temp.path);
+        ASSERT_EQ(result.status, storage::ReopenStatus::Verified);
+        const bool renamed = point == storage::CrashPoint::AfterRename ||
+                             point == storage::CrashPoint::AfterDirectorySync ||
+                             point == storage::CrashPoint::AfterPublication;
+        EXPECT_EQ(result.boundary.lsn, renamed ? 2U : 1U);
+        if (!renamed && point != storage::CrashPoint::BeforeAppend &&
+            point != storage::CrashPoint::BeforeContinuationLock &&
+            point != storage::CrashPoint::AfterContinuationVerification) {
+            EXPECT_GT(result.tail_bytes, 0U);
+        }
+    }
+}
+
+TEST(StorageContinuation, PublicationFailuresAreStickyAndKeepConfirmedBoundary) {
+    for (const auto point :
+         {storage::FaultPoint::PrepareWrite, storage::FaultPoint::TerminalWrite,
+          storage::FaultPoint::JournalSync, storage::FaultPoint::TemporaryCreate,
+          storage::FaultPoint::TemporaryWrite, storage::FaultPoint::TemporarySync,
+          storage::FaultPoint::TemporaryClose, storage::FaultPoint::Rename,
+          storage::FaultPoint::DirectorySync}) {
+        Temp temp;
+        create(temp.path, 1);
+        const auto previous = storage::reopen_read_only(temp.path).boundary;
+        storage::Writer writer(temp.path, identity(), storage::ContinueClean{previous});
+        storage::set_fault_for_test(point, storage::FaultAction::Fail);
+        const std::array<std::uint8_t, 1> data{7};
+        storage::Digest state{};
+        state[0] = 1;
+        EXPECT_THROW(static_cast<void>(writer.append(data, data, state, false)), std::exception);
+        EXPECT_EQ(writer.state(), storage::State::FailedStop);
+        EXPECT_EQ(writer.boundary().lsn, previous.lsn);
+        EXPECT_EQ(writer.boundary().prefix, previous.prefix);
+        EXPECT_THROW(static_cast<void>(writer.append(data, data, state, false)), std::logic_error);
+        storage::clear_fault_for_test();
+    }
+}
+
+TEST(StorageContinuation, ReplacedJournalAfterVerificationFailsStopped) {
+    Temp temp;
+    create(temp.path, 1);
+    const auto previous = storage::reopen_read_only(temp.path).boundary;
+    storage::Writer writer(temp.path, identity(), storage::ContinueClean{previous});
+    const auto path = temp.path / "chronos-stor01.journal";
+    const auto bytes = read_file(path);
+    std::filesystem::rename(path, temp.path / "old-journal");
+    write_file(path, bytes);
+    const std::array<std::uint8_t, 1> data{7};
+    storage::Digest state{};
+    state[0] = 1;
+    EXPECT_THROW(static_cast<void>(writer.append(data, data, state, false)), std::exception);
+    EXPECT_EQ(writer.state(), storage::State::FailedStop);
+    EXPECT_EQ(read_file(path), bytes);
+}
+
+TEST(StorageContinuation, IdentityAndExhaustionFailBeforeMutation) {
+    Temp temp;
+    create(temp.path, 128);
+    const auto journal = temp.path / "chronos-stor01.journal";
+    const auto manifest = temp.path / "chronos-stor01.manifest";
+    const auto old_journal = read_file(journal), old_manifest = read_file(manifest);
+    const auto boundary = storage::reopen_read_only(temp.path).boundary;
+    auto other = identity();
+    other.epoch[0] ^= 1;
+    EXPECT_THROW(storage::Writer(temp.path, other, storage::ContinueClean{boundary}),
+                 std::exception);
+    {
+        storage::Writer writer(temp.path, identity(), storage::ContinueClean{boundary});
+        const std::array<std::uint8_t, 1> data{1};
+        storage::Digest state{};
+        state[0] = 1;
+        EXPECT_THROW(static_cast<void>(writer.append(data, data, state, false)), std::length_error);
+        EXPECT_EQ(writer.boundary().lsn, 128U);
+    }
+    EXPECT_EQ(read_file(journal), old_journal);
+    EXPECT_EQ(read_file(manifest), old_manifest);
+}
+
+TEST(StorageContinuation, ShortWritesAndInterruptsContinueWithoutLosingBytes) {
+    for (const auto action :
+         {storage::FaultAction::ShortOnce, storage::FaultAction::InterruptOnce}) {
+        for (const auto point :
+             {storage::FaultPoint::PrepareWrite, storage::FaultPoint::TerminalWrite,
+              storage::FaultPoint::TemporaryWrite}) {
+            Temp temp;
+            create(temp.path, 1);
+            const auto boundary = storage::reopen_read_only(temp.path).boundary;
+            {
+                storage::Writer writer(temp.path, identity(), storage::ContinueClean{boundary});
+                storage::set_fault_for_test(point, action);
+                const std::array<std::uint8_t, 1> data{7};
+                storage::Digest state{};
+                state[0] = 1;
+                EXPECT_EQ(writer.append(data, data, state, false).lsn, 2U);
+                storage::clear_fault_for_test();
+            }
+            const auto after = storage::reopen_read_only(temp.path);
+            EXPECT_EQ(after.status, storage::ReopenStatus::Verified);
+            EXPECT_EQ(after.boundary.lsn, 2U);
+            EXPECT_EQ(after.tail_bytes, 0U);
+        }
+    }
+}
+
+TEST(StorageContinuation, ShortVerificationReadIsRetried) {
+    Temp temp;
+    create(temp.path, 1);
+    const auto boundary = storage::reopen_read_only(temp.path).boundary;
+    storage::set_reopen_read_fault_for_test(storage::ReopenReadFault::ShortOnce);
+    storage::Writer writer(temp.path, identity(), storage::ContinueClean{boundary});
+    EXPECT_EQ(writer.boundary().lsn, 1U);
+}

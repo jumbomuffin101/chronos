@@ -1,5 +1,6 @@
 #include "chronos/journal/inspection.hpp"
 #include "chronos/journal/posix_storage.hpp"
+#include "reopen_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -72,6 +73,7 @@ bool unchanged(int directory, int fd, const char *name, const struct stat &befor
 bool read_exact(int fd, std::span<std::uint8_t> output, std::uint64_t offset, int &error) noexcept {
     std::size_t done = 0;
     while (done < output.size()) {
+        std::size_t amount = output.size() - done;
 #ifdef CHRONOS_STORAGE_TEST_SEAM
         if (read_fault == ReopenReadFault::InterruptOnce) {
             read_fault = ReopenReadFault::None;
@@ -82,9 +84,12 @@ bool read_exact(int fd, std::span<std::uint8_t> output, std::uint64_t offset, in
             error = EIO;
             return false;
         }
+        if (read_fault == ReopenReadFault::ShortOnce) {
+            read_fault = ReopenReadFault::None;
+            amount = 1;
+        }
 #endif
-        const auto n = ::pread(fd, output.data() + done, output.size() - done,
-                               static_cast<off_t>(offset + done));
+        const auto n = ::pread(fd, output.data() + done, amount, static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0) {
@@ -126,34 +131,24 @@ void reset_reopen_timing_for_test() noexcept { timings = {}; }
 ReopenTimingForTest reopen_timing_for_test() noexcept { return timings; }
 #endif
 
-ReopenResult reopen_read_only(const std::filesystem::path &path, const Identity *expected) {
+ReopenResult detail::verify_locked(int directory_fd, const std::filesystem::path &path,
+                                   const Identity *expected) {
     REOPEN_START(open);
     ReopenResult result{};
-    Fd directory(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
-    if (directory.get() < 0) {
-        result.error_number = errno;
-        return result;
-    }
     struct stat ds {};
-    if (::fstat(directory.get(), &ds) < 0) {
+    if (::fstat(directory_fd, &ds) < 0) {
         result.error_number = errno;
-        return result;
-    }
-    if (::flock(directory.get(), LOCK_SH | LOCK_NB) < 0) {
-        result.error_number = errno;
-        result.status = (errno == EWOULDBLOCK || errno == EAGAIN) ? ReopenStatus::Conflict
-                                                                  : ReopenStatus::IoError;
         return result;
     }
     Fd manifest(
-        ::openat(directory.get(), manifest_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+        ::openat(directory_fd, manifest_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     if (manifest.get() < 0) {
         result.error_number = errno;
         result.status = errno == ENOENT ? ReopenStatus::Ambiguous : ReopenStatus::IoError;
         return result;
     }
     Fd journal(
-        ::openat(directory.get(), journal_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+        ::openat(directory_fd, journal_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     if (journal.get() < 0) {
         result.error_number = errno;
         result.status = errno == ENOENT ? ReopenStatus::Ambiguous : ReopenStatus::IoError;
@@ -168,11 +163,11 @@ ReopenResult reopen_read_only(const std::filesystem::path &path, const Identity 
     const auto finish = [&](ReopenStatus status) {
         struct stat dir_descriptor {
         }, dir_path{};
-        if (::fstat(directory.get(), &dir_descriptor) < 0 ||
+        if (::fstat(directory_fd, &dir_descriptor) < 0 ||
             ::fstatat(AT_FDCWD, path.c_str(), &dir_path, AT_SYMLINK_NOFOLLOW) < 0 ||
             !same_stat(ds, dir_descriptor) || !same_stat(ds, dir_path) ||
-            !unchanged(directory.get(), manifest.get(), manifest_name, ms) ||
-            !unchanged(directory.get(), journal.get(), journal_name, js))
+            !unchanged(directory_fd, manifest.get(), manifest_name, ms) ||
+            !unchanged(directory_fd, journal.get(), journal_name, js))
             result.status = ReopenStatus::Conflict;
         else
             result.status = status;
@@ -293,5 +288,24 @@ ReopenResult reopen_read_only(const std::filesystem::path &path, const Identity 
     if (pending || next - 1 != result.boundary.lsn || final_hash != result.boundary.prefix)
         return finish(ReopenStatus::Invalid);
     return finish(ReopenStatus::Verified);
+}
+
+ReopenResult reopen_read_only(const std::filesystem::path &path, const Identity *expected) {
+    REOPEN_START(directory_open);
+    Fd directory(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (directory.get() < 0) {
+        ReopenResult result{};
+        result.error_number = errno;
+        return result;
+    }
+    if (::flock(directory.get(), LOCK_SH | LOCK_NB) < 0) {
+        ReopenResult result{};
+        result.error_number = errno;
+        result.status = (errno == EWOULDBLOCK || errno == EAGAIN) ? ReopenStatus::Conflict
+                                                                  : ReopenStatus::IoError;
+        return result;
+    }
+    REOPEN_END(directory_open, open_lock_stat_ns);
+    return detail::verify_locked(directory.get(), path, expected);
 }
 } // namespace chronos::journal::posix_storage

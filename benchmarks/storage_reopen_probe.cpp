@@ -140,5 +140,52 @@ int main(int argc, char **argv) {
         report("sha256_updates", &s::ReopenTimingForTest::digest_ns);
         s::enable_reopen_timing_for_test(false);
 #endif
+        const auto reference = s::reopen_read_only(dir, &id);
+        if (reference.status != s::ReopenStatus::Verified)
+            return 1;
+        std::vector<long long> continuation;
+        continuation.reserve(30);
+        for (int i = -5; i < 30; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            bool accepted = false;
+            try {
+                s::Writer writer(dir, id, s::ContinueClean{reference.boundary});
+                accepted = true;
+            } catch (const std::exception &) {
+            }
+            const auto end = std::chrono::steady_clock::now();
+            if (accepted != (scenario.tail == 0))
+                return 1;
+            if (i >= 0)
+                continuation.push_back(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+        }
+        std::sort(continuation.begin(), continuation.end());
+        std::cout << "  continuation_" << (scenario.tail ? "reject_tail" : "open")
+                  << " n=30 p50_ns=" << continuation[15] << " p95_ns=" << continuation[28]
+                  << " min_ns=" << continuation.front() << " max_ns=" << continuation.back()
+                  << '\n';
+        if (scenario.tail == 0) {
+            auto boundary = reference.boundary;
+            std::vector<long long> appends;
+            for (int i = 0; i < 5; ++i) {
+                s::Writer writer(dir, id, s::ContinueClean{boundary});
+                const std::array<std::uint8_t, 1> data{1};
+                s::Digest state{};
+                state[0] = 1;
+                const auto start = std::chrono::steady_clock::now();
+                boundary = writer.append(data, data, state, false);
+                const auto end = std::chrono::steady_clock::now();
+                appends.push_back(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+            }
+            std::sort(appends.begin(), appends.end());
+            const auto after = s::reopen_read_only(dir, &id);
+            if (after.status != s::ReopenStatus::Verified || after.boundary.lsn != boundary.lsn)
+                return 1;
+            std::cout << "  resumed_append n=5 p50_ns=" << appends[2]
+                      << " min_ns=" << appends.front() << " max_ns=" << appends.back()
+                      << " journal_bytes_each=130 manifest_bytes_each=172\n";
+        }
     }
 }

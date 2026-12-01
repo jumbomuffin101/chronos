@@ -1,5 +1,6 @@
 #include "chronos/journal/posix_storage.hpp"
 #include "chronos/journal/inspection.hpp"
+#include "reopen_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -38,7 +39,9 @@ enum class CrashStage {
     BeforeRename,
     AfterRename,
     AfterDirectorySync,
-    AfterPublication
+    AfterPublication,
+    BeforeContinuationLock,
+    AfterContinuationVerification
 };
 #ifdef CHRONOS_STORAGE_TEST_SEAM
 thread_local bool fault_active = false;
@@ -118,6 +121,11 @@ class Fd final {
     Fd(const Fd &) = delete;
     Fd &operator=(const Fd &) = delete;
     [[nodiscard]] int get() const noexcept { return value_; }
+    void reset(int value) noexcept {
+        if (value_ >= 0)
+            (void)::close(value_);
+        value_ = value;
+    }
     void close_checked() {
         const int value = value_;
         value_ = -1;
@@ -238,12 +246,21 @@ struct Writer::Impl {
     dev_t manifest_device{};
     ino_t manifest_inode{};
     EncodedManifest confirmed_manifest{};
+    std::filesystem::path directory_path;
+    dev_t directory_device{};
+    ino_t directory_inode{};
 
     Impl(const std::filesystem::path &path, const Identity &id, std::uint64_t limit)
         : directory(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)),
-          journal(open_journal(directory.get(), id, limit)), identity(id), size_limit(limit) {
+          journal(open_journal(directory.get(), id, limit)), identity(id), size_limit(limit),
+          directory_path(path) {
         if (directory.get() < 0)
             io_error("open directory");
+        struct stat directory_stat {};
+        if (::fstat(directory.get(), &directory_stat) < 0)
+            io_error("fstat directory");
+        directory_device = directory_stat.st_dev;
+        directory_inode = directory_stat.st_ino;
         const auto header = encode_header(identity);
         struct stat journal_stat {};
         if (::fstat(journal.get(), &journal_stat) < 0)
@@ -264,8 +281,84 @@ struct Writer::Impl {
             throw;
         }
     }
+    Impl(const std::filesystem::path &path, const Identity &id, ContinueClean approval,
+         std::uint64_t limit)
+        : directory(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)),
+          identity(id), size_limit(limit), directory_path(path) {
+        if (directory.get() < 0)
+            io_error("open continuation directory");
+        (void)encode_header(id);
+        if (limit < header_size || limit > max_storage_size)
+            throw std::invalid_argument("invalid storage size limit");
+        struct stat ds {};
+        if (::fstat(directory.get(), &ds) < 0)
+            io_error("fstat continuation directory");
+        if (!S_ISDIR(ds.st_mode) || ds.st_uid != ::geteuid() || (ds.st_mode & 0022) != 0)
+            throw std::runtime_error("untrusted continuation directory");
+        directory_device = ds.st_dev;
+        directory_inode = ds.st_ino;
+        crash_at(CrashStage::BeforeContinuationLock);
+        if (::flock(directory.get(), LOCK_EX | LOCK_NB) < 0)
+            io_error("exclusive continuation lock");
+        struct stat temporary {};
+        if (::fstatat(directory.get(), temporary_name, &temporary, AT_SYMLINK_NOFOLLOW) == 0)
+            throw std::runtime_error("temporary manifest requires operator intervention");
+        if (errno != ENOENT)
+            io_error("inspect temporary manifest");
+        const auto verified = detail::verify_locked(directory.get(), path, &identity);
+        const auto &expected = approval.trusted_boundary;
+        if (verified.status != ReopenStatus::Verified || verified.tail_bytes != 0 ||
+            verified.boundary.lsn != expected.lsn || verified.boundary.offset != expected.offset ||
+            verified.boundary.generation != expected.generation ||
+            verified.boundary.prefix != expected.prefix || verified.boundary.offset > limit)
+            throw std::runtime_error("continuation boundary is not exactly verified and clean");
+        crash_at(CrashStage::AfterContinuationVerification);
+        journal.reset(
+            ::openat(directory.get(), journal_name, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+        if (journal.get() < 0)
+            io_error("open continuation journal");
+        struct stat js {
+        }, ms{};
+        Fd active(::openat(directory.get(), manifest_name,
+                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+        if (active.get() < 0 || ::fstat(journal.get(), &js) < 0 || ::fstat(active.get(), &ms) < 0)
+            io_error("open continuation files");
+        if (!S_ISREG(js.st_mode) || !S_ISREG(ms.st_mode) ||
+            js.st_size != static_cast<off_t>(expected.offset) ||
+            ms.st_size != static_cast<off_t>(manifest_size))
+            throw std::runtime_error("continuation file type or length changed");
+        journal_device = js.st_dev;
+        journal_inode = js.st_ino;
+        manifest_device = ms.st_dev;
+        manifest_inode = ms.st_ino;
+        confirmed_manifest = encode_manifest({identity, expected});
+        verify_prefix(active.get(), confirmed_manifest);
+        prefix.resize(static_cast<std::size_t>(expected.offset));
+        std::size_t done = 0;
+        while (done < prefix.size()) {
+            const auto n = ::pread(journal.get(), prefix.data() + done, prefix.size() - done,
+                                   static_cast<off_t>(done));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0) {
+                if (n == 0)
+                    errno = EIO;
+                io_error("read continuation prefix");
+            }
+            done += static_cast<std::size_t>(n);
+        }
+        if (sha256(prefix) != expected.prefix)
+            throw std::runtime_error("continuation prefix changed");
+        committed = expected;
+        check_paths(true);
+        current = State::Ready;
+    }
     void check_paths(bool include_manifest, bool verify_manifest = true) const {
         struct stat st {};
+        if (::fstatat(AT_FDCWD, directory_path.c_str(), &st, AT_SYMLINK_NOFOLLOW) < 0)
+            io_error("inspect directory path");
+        if (!S_ISDIR(st.st_mode) || st.st_dev != directory_device || st.st_ino != directory_inode)
+            throw std::runtime_error("directory path identity changed");
         if (::fstatat(directory.get(), journal_name, &st, AT_SYMLINK_NOFOLLOW) < 0)
             io_error("inspect journal path");
         if (!S_ISREG(st.st_mode) || st.st_dev != journal_device || st.st_ino != journal_inode)
@@ -374,6 +467,9 @@ struct Writer::Impl {
 Writer::Writer(const std::filesystem::path &directory, const Identity &identity,
                std::uint64_t size_limit)
     : impl_(std::make_unique<Impl>(directory, identity, size_limit)) {}
+Writer::Writer(const std::filesystem::path &directory, const Identity &identity,
+               ContinueClean approval, std::uint64_t size_limit)
+    : impl_(std::make_unique<Impl>(directory, identity, approval, size_limit)) {}
 Writer::~Writer() noexcept = default;
 State Writer::state() const noexcept { return impl_->current; }
 Boundary Writer::boundary() const noexcept { return impl_->committed; }
