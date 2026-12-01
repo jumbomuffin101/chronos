@@ -62,7 +62,12 @@ dependencies or kill existing services. Override `CHRONOS_GATEWAY_PORT`,
 `CHRONOS_ADAPTER_PORT`, and `CHRONOS_WEB_PORT` with distinct available ports;
 `CHRONOS_GATEWAY` can select a different built gateway executable. A WSL-native
 web copy can be selected with `CHRONOS_WEB_DIR=/absolute/path/to/web`. The
-default ports are 8088, 8090, and 3000.
+default ports are 8088, 8090, and 3000. Each component has a 120-second startup
+deadline by default; set `CHRONOS_STARTUP_TIMEOUT_MS` to a positive integer
+(up to 3600000) to change it. The launcher waits for process announcements and
+loopback readiness, including the dashboard's lightweight `/api/health` route.
+Next.js may still compile the dashboard page on its first browser request, so
+the page can take longer after the launcher reports readiness.
 
 For browser tests run `npx playwright install chromium` once in the selected
 web directory, then `npm run test:e2e`. If the web source is a native-filesystem
@@ -73,7 +78,7 @@ dashboard on selected loopback ports and perform a real two-session trade;
 do not run them against a valuable or public exchange. The tests include an
 axe WCAG 2 A/AA scan; manual accessibility review remains necessary.
 
-Use Node.js 22.22.2 (`web/.nvmrc`) and the checked-in lockfile. In `web/`, run
+Use Node.js 22 LTS (`web/.nvmrc` pins the tested version) and the checked-in lockfile. In `web/`, run
 `npm ci`, `npm run typecheck`, `npm run lint`, `npm run format:check`,
 `npm test`, and `npm run build`. The integration test starts the real Debug
 gateway at `../build/debug/chronos_gateway`; set `CHRONOS_TEST_GATEWAY` to an
@@ -86,18 +91,26 @@ in the browser. `CHRONOS_WEB_ORIGIN`, `CHRONOS_GATEWAY_PORT`, and
 `NEXT_PUBLIC_ADAPTER_URL` is a Next.js build-time browser setting.
 
 Installing npm dependencies on the Windows-mounted WSL filesystem stalled in
-this environment. If this occurs, keep the original repository and Git history
+this environment; first-request compilation can also take substantially longer
+there. If this occurs, keep the original repository and Git history
 untouched, copy the `web` source to a WSL-native directory, and run `npm ci`
 there. For example, from the repository root:
 
 ```sh
 mkdir -p ~/chronos-phase6a-web
-cp -r web/. ~/chronos-phase6a-web/
+tar -C web --exclude=node_modules --exclude=.next --exclude='*.tsbuildinfo' -cf - . | tar -C ~/chronos-phase6a-web -xf -
 cd ~/chronos-phase6a-web
 npm ci
 CHRONOS_TEST_GATEWAY='/absolute/path/to/chronos/build/debug/chronos_gateway' npm test
 npm run adapter # in a separate terminal from npm run dev
 ```
+
+To use that copy with the launcher, return to the repository root and run
+`CHRONOS_WEB_DIR="$HOME/chronos-phase6a-web" node scripts/chronos-dev.mjs`.
+Install dependencies inside WSL; Windows `node_modules` can contain incompatible
+platform-specific packages. Install them inside the selected web directory;
+Turbopack's project root does not include a `node_modules` symlink that points
+outside it. The launcher does not modify or install dependencies.
 
 Sync source changes deliberately between the copy and the original checkout;
 do not copy `node_modules` or `.next` into Git. The local `web/.gitignore`

@@ -59,13 +59,13 @@ gateway mode; see the [inspection design](docs/phase7c2a3b-journal-design.md).
 
 ### Local dashboard
 
-With Node.js 22.22.2, the Debug gateway built, and `npm ci` run in `web`, start all three local services with:
+With Node.js 22 LTS, the Debug gateway built, and `npm ci` run in `web`, start all three local services with:
 
 ```sh
 node scripts/chronos-dev.mjs
 ```
 
-Press Ctrl+C to stop the services started by the launcher. If the web dependencies live in a WSL-native copy, set `CHRONOS_WEB_DIR` to its absolute path; see [development](docs/development.md). Alternatively, start these in separate Linux/WSL terminals:
+Press Ctrl+C to stop the services started by the launcher. Startup allows 120 seconds per service by default; set `CHRONOS_STARTUP_TIMEOUT_MS` to adjust it. Next.js may compile the dashboard on the first page request after the launcher is ready. If the web dependencies live in a WSL-native copy, set `CHRONOS_WEB_DIR` to its absolute path; see [development](docs/development.md). Alternatively, start these in separate Linux/WSL terminals:
 
 ```sh
 ./build/debug/chronos_gateway 8088

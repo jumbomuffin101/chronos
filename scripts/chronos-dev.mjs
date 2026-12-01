@@ -16,6 +16,9 @@ const ports = [
   process.env.CHRONOS_ADAPTER_PORT ?? "8090",
   process.env.CHRONOS_WEB_PORT ?? "3000",
 ].map(Number);
+const startupTimeout = Number(
+  process.env.CHRONOS_STARTUP_TIMEOUT_MS ?? "120000",
+);
 const children = [];
 let stopping = false;
 let failed = false;
@@ -56,6 +59,7 @@ function launch(name, command, args, env = {}, readyMarker) {
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(child);
+  child.closed = new Promise((resolve) => child.once("close", resolve));
   child.announced = false;
   let startupOutput = "";
   child.stdout.on("data", (data) => {
@@ -87,14 +91,46 @@ function probePort(port) {
     s.listen(port, "127.0.0.1", () => s.close(resolve));
   });
 }
-function probeHttp(url) {
+function probeHttp(url, timeout, expectedService) {
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: 500 }, (res) => {
-      res.resume();
-      resolve(res.statusCode === 200);
+    let timer;
+    const finish = (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const req = http.get(url, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        body += chunk;
+        if (body.length > 4096) req.destroy(new Error("response too large"));
+      });
+      res.on("end", () => {
+        let valid = res.statusCode === 200;
+        if (valid && expectedService) {
+          try {
+            const result = JSON.parse(body);
+            valid =
+              result.service === expectedService && result.status === "ready";
+          } catch {
+            valid = false;
+          }
+        }
+        finish({
+          ok: valid,
+          detail: valid ? "" : `unexpected HTTP response (${res.statusCode})`,
+        });
+      });
+      res.on("aborted", () =>
+        finish({ ok: false, detail: "HTTP response aborted" }),
+      );
+      res.on("error", (error) => finish({ ok: false, detail: error.message }));
     });
-    req.on("timeout", () => req.destroy());
-    req.on("error", () => resolve(false));
+    timer = setTimeout(
+      () => req.destroy(new Error(`HTTP probe timed out after ${timeout} ms`)),
+      timeout,
+    );
+    req.on("error", (error) => finish({ ok: false, detail: error.message }));
   });
 }
 function probeTcp(port) {
@@ -112,19 +148,40 @@ function probeTcp(port) {
     });
   });
 }
-async function ready(name, probe) {
-  const deadline = Date.now() + 30000;
-  while (!stopping && Date.now() < deadline) {
-    if (await probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+async function ready(name, child, probe) {
+  const deadline = performance.now() + startupTimeout;
+  let reason = "waiting for process startup announcement";
+  while (!stopping && performance.now() < deadline) {
+    if (child.announced) {
+      const result = await probe(
+        Math.max(1, Math.min(5000, deadline - performance.now())),
+      );
+      if (result.ok && !stopping) return;
+      reason = result.detail;
+    }
+    if (!stopping && performance.now() < deadline)
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(500, deadline - performance.now())),
+      );
   }
-  throw new Error(`${name} did not become ready within 30 seconds`);
+  if (stopping) throw new Error(`${name} startup interrupted`);
+  throw new Error(
+    `${name} did not become ready within ${startupTimeout} ms: ${reason}`,
+  );
 }
 try {
   if (process.platform !== "linux")
     throw new Error("Use Linux or WSL to run the loopback gateway.");
   if (Number(process.versions.node.split(".")[0]) !== 22)
     throw new Error("Node.js 22 LTS is required (see web/.nvmrc).");
+  if (
+    !Number.isSafeInteger(startupTimeout) ||
+    startupTimeout < 1 ||
+    startupTimeout > 3600000
+  )
+    throw new Error(
+      "CHRONOS_STARTUP_TIMEOUT_MS must be an integer from 1 to 3600000.",
+    );
   if (
     ports.some((p) => !Number.isInteger(p) || p < 1 || p > 65535) ||
     new Set(ports).size !== ports.length
@@ -161,7 +218,10 @@ try {
     {},
     "Chronos gateway listening on",
   );
-  await ready("gateway", () => gatewayChild.announced && probeTcp(gp));
+  await ready("gateway", gatewayChild, async () => ({
+    ok: await probeTcp(gp),
+    detail: `TCP port ${gp} is not accepting connections`,
+  }));
   const origin = `http://127.0.0.1:${wp}`;
   const adapterChild = launch(
     "adapter",
@@ -174,9 +234,8 @@ try {
     },
     "Chronos adapter:",
   );
-  await ready(
-    "adapter",
-    () => adapterChild.announced && probeHttp(`http://127.0.0.1:${ap}/health`),
+  await ready("adapter", adapterChild, (timeout) =>
+    probeHttp(`http://127.0.0.1:${ap}/health`, timeout),
   );
   const dashboardChild = launch(
     "dashboard",
@@ -195,18 +254,26 @@ try {
     },
     "Ready in",
   );
-  await ready("dashboard", () => dashboardChild.announced && probeHttp(origin));
+  await ready("dashboard", dashboardChild, (timeout) =>
+    probeHttp(`${origin}/api/health`, timeout, "chronos-dashboard"),
+  );
+  if (stopping || !(await probeTcp(gp)))
+    throw new Error("gateway stopped accepting connections during startup");
+  const adapterCheck = await probeHttp(`http://127.0.0.1:${ap}/health`, 5000);
+  if (stopping || !adapterCheck.ok)
+    throw new Error(
+      `adapter became unavailable during startup: ${adapterCheck.detail}`,
+    );
   console.log(
     `\nChronos local simulation ready: ${origin}\nAdapter: http://127.0.0.1:${ap}/health  Gateway: 127.0.0.1:${gp}\nPress Ctrl+C to stop only these services.`,
   );
-  await Promise.all(
-    children.map(
-      (child) => new Promise((resolve) => child.once("close", resolve)),
-    ),
-  );
+  await Promise.all(children.map((child) => child.closed));
 } catch (error) {
-  console.error(`Chronos startup: ${error.message}`);
-  failed = true;
+  if (!stopping || failed) {
+    console.error(`Chronos startup: ${error.message}`);
+    failed = true;
+  }
   stop();
+  await Promise.all(children.map((child) => child.closed));
 }
 process.exitCode = failed ? 1 : 0;

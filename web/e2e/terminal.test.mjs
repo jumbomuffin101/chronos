@@ -33,7 +33,7 @@ async function waitText(locator, text) {
 
 test(
   "two browser sessions trade through the real exchange",
-  { timeout: 120000 },
+  { timeout: 240000 },
   async (t) => {
     const ports = new Set();
     while (ports.size < 3) ports.add(await freePort());
@@ -79,7 +79,7 @@ test(
     await new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`startup timeout: ${output}`)),
-        45000,
+        150000,
       );
       const poll = setInterval(() => {
         if (output.includes("Chronos local simulation ready:")) {
@@ -104,8 +104,8 @@ test(
     const seller = await a.newPage(),
       buyer = await b.newPage();
     await Promise.all([
-      seller.goto(`http://127.0.0.1:${web}`),
-      buyer.goto(`http://127.0.0.1:${web}`),
+      seller.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
+      buyer.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
     ]);
     await Promise.all([
       waitText(seller.locator(".top-meta"), "FEED LIVE"),
