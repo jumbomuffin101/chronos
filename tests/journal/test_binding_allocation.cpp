@@ -1,5 +1,6 @@
 #include "chronos/journal/canonical_transaction.hpp"
 #include "chronos/journal/inspection.hpp"
+#include "chronos/journal/prepared_storage_binding.hpp"
 #include "chronos/journal/semantic_replay.hpp"
 
 #include <cstdlib>
@@ -192,6 +193,33 @@ TEST(BindingAllocation, EncodeAndFileExtractionFailuresNeverPublishPartialState)
                       before_manifest);
         }
     }
+    EXPECT_TRUE(completed);
+    EXPECT_GT(failures, 0);
+    ps::Boundary previous{};
+    previous.offset = ps::header_size;
+    previous.generation = 1;
+    previous.prefix = chronos::journal::sha256(ps::encode_header(id));
+    completed = false;
+    failures = 0;
+    for (int i = 0; i < 128 && !completed; ++i) {
+        fail_after = i;
+        try {
+            const chronos::journal::prepared_storage_binding::Binding staged(id, previous,
+                                                                             evidence);
+            fail_after = -1;
+            EXPECT_EQ(staged.next_lsn(), 1U);
+            completed = true;
+        } catch (const std::bad_alloc &) {
+            fail_after = -1;
+            ++failures;
+            EXPECT_EQ(owner.canonical_state(), state);
+            EXPECT_EQ(owner.records(), records);
+            EXPECT_EQ(read(std::filesystem::path(path) / "chronos-stor01.journal"), before_journal);
+            EXPECT_EQ(read(std::filesystem::path(path) / "chronos-stor01.manifest"),
+                      before_manifest);
+        }
+    }
+    fail_after = -1;
     EXPECT_TRUE(completed);
     EXPECT_GT(failures, 0);
 }
