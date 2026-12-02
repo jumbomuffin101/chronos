@@ -24,6 +24,10 @@ class RestrictedReplay final {
     struct InstalledRecord {
         std::vector<std::uint8_t> legacy;
         std::vector<std::uint8_t> canonical;
+        std::vector<std::uint8_t> authorization_request;
+        bool has_authorization_prefix = false;
+        std::array<std::uint8_t, 32> previous_authorization_prefix{};
+        std::array<std::uint8_t, 32> authorization_prefix{};
     };
     static const std::shared_ptr<const Context> &context() {
         static thread_local const auto value = std::make_shared<const Context>();
@@ -46,10 +50,26 @@ class RestrictedReplay final {
         // Exact per-kind schema and reserved-zero requirements are documented.
         std::array<std::uint64_t, 12> args{};
     };
+    [[nodiscard]] static bool valid_operation(const Operation &operation) noexcept {
+        return valid(operation);
+    }
     using Bytes = std::vector<std::uint8_t>;
     struct Applied {
         bool committed;
         std::uint64_t outcome;
+    };
+    // Copies the originally installed evidence and, when applicable, the
+    // in-memory authorization prefix before and after that operation.
+    struct RecordedEvidence {
+        std::uint64_t sequence;
+        Operation operation;
+        std::uint64_t outcome;
+        Bytes legacy_record;
+        Bytes canonical_state;
+        Bytes authorization_request;
+        bool has_authorization_prefix;
+        std::array<std::uint8_t, 32> previous_authorization_prefix;
+        std::array<std::uint8_t, 32> authorization_prefix;
     };
 
     // This explicitly non-durable mode is local to an isolated owner. It is
@@ -121,10 +141,20 @@ class RestrictedReplay final {
         auto canonical = candidate->canonical_isolated_state(canonical_limit_);
         auto encoded = encode(count_ + 1, op, outcome, words);
         auto prepared = std::make_unique<InstalledRecord>(
-            InstalledRecord{std::move(encoded), std::move(canonical)});
+            InstalledRecord{std::move(encoded), std::move(canonical), {}});
         Bytes authorization_request;
         if (authorized_mode_ && !authorize_prepared(op, outcome, *prepared, authorization_request))
             return {false, 0};
+        static_assert(std::is_nothrow_swappable_v<Bytes>);
+#ifdef CHRONOS_TEST_ID_SEAM
+        const auto request_length = authorization_request.size();
+#endif
+        if (authorized_mode_) {
+            prepared->has_authorization_prefix = true;
+            prepared->previous_authorization_prefix = authorization_prefix_;
+            prepared->authorization_prefix = pending_prefix_;
+            prepared->authorization_request.swap(authorization_request);
+        }
         // All allocations and checks are complete. No callback or observer
         // can run between the two nonthrowing swaps and count publication.
         static_assert(std::is_nothrow_swappable_v<std::unique_ptr<Exchange>>);
@@ -138,7 +168,7 @@ class RestrictedReplay final {
             authorization_state_ = AuthorizationState::Installed;
 #ifdef CHRONOS_TEST_ID_SEAM
             last_decision_for_test_ = pending_prefix_;
-            last_length_for_test_ = authorization_request.size();
+            last_length_for_test_ = request_length;
 #endif
         }
         return {true, outcome};
@@ -172,6 +202,24 @@ class RestrictedReplay final {
         if (index >= count_)
             throw std::out_of_range("restricted record index");
         return records_[index]->canonical;
+    }
+    [[nodiscard]] RecordedEvidence recorded_evidence(std::size_t index) const {
+        require_owner();
+        if (index >= count_)
+            throw std::out_of_range("restricted record index");
+        const auto &record = *records_[index];
+        const auto parsed = decode(record.legacy);
+        if (parsed.sequence != index + 1)
+            throw std::logic_error("restricted record sequence mismatch");
+        return {parsed.sequence,
+                parsed.op,
+                parsed.outcome,
+                record.legacy,
+                record.canonical,
+                record.authorization_request,
+                record.has_authorization_prefix,
+                record.previous_authorization_prefix,
+                record.authorization_prefix};
     }
 #ifdef CHRONOS_TEST_ID_SEAM
     enum class AuthorizationFaultForTest {

@@ -50,6 +50,53 @@ TEST(RestrictedReplay, NativeRecordsCaptureOriginalCandidateAndRemainStable) {
     EXPECT_TRUE(Restricted::verify(owner.records(), owner.size()));
 }
 
+TEST(RestrictedReplay, RecordedEvidenceExportsOriginalInstalledBytesWithoutMutation) {
+    Restricted owner;
+    const auto first_op = op(Restricted::Kind::Open, {1});
+    const auto first_result = owner.apply(first_op);
+    ASSERT_TRUE(first_result.committed);
+    const auto first_records = owner.records();
+    const auto first_state = owner.recorded_canonical(0);
+    ASSERT_TRUE(owner.apply(op(Restricted::Kind::Open, {2})).committed);
+    const auto final_state = owner.canonical_state();
+    auto evidence = owner.recorded_evidence(0);
+    EXPECT_EQ(evidence.sequence, 1U);
+    EXPECT_EQ(evidence.operation.kind, first_op.kind);
+    EXPECT_EQ(evidence.operation.args, first_op.args);
+    EXPECT_EQ(evidence.outcome, first_result.outcome);
+    EXPECT_EQ(evidence.legacy_record, first_records[0]);
+    EXPECT_EQ(evidence.canonical_state, first_state);
+    EXPECT_FALSE(evidence.has_authorization_prefix);
+    EXPECT_TRUE(evidence.authorization_request.empty());
+    evidence.legacy_record[0] ^= 1;
+    evidence.canonical_state[0] ^= 1;
+    EXPECT_EQ(owner.records()[0], first_records[0]);
+    EXPECT_EQ(owner.recorded_canonical(0), first_state);
+    EXPECT_EQ(owner.canonical_state(), final_state);
+    EXPECT_EQ(owner.size(), 2U);
+    EXPECT_THROW(static_cast<void>(owner.recorded_evidence(2)), std::out_of_range);
+}
+
+TEST(RestrictedReplay, RecordedEvidenceRetainsActualAuthorizationPrefixChain) {
+    Restricted::AuthorizationIdentity identity{};
+    identity[0] = 1;
+    Restricted owner(Restricted::InMemoryAuthorization{}, identity);
+    ASSERT_TRUE(owner.apply(op(Restricted::Kind::Open, {1})).committed);
+    const auto first = owner.recorded_evidence(0);
+    ASSERT_TRUE(owner.apply(op(Restricted::Kind::Open, {2})).committed);
+    const auto second = owner.recorded_evidence(1);
+    EXPECT_TRUE(first.has_authorization_prefix);
+    EXPECT_TRUE(second.has_authorization_prefix);
+    EXPECT_EQ(journal::sha256(first.authorization_request), first.authorization_prefix);
+    EXPECT_EQ(journal::sha256(second.authorization_request), second.authorization_prefix);
+    EXPECT_TRUE(std::all_of(first.previous_authorization_prefix.begin(),
+                            first.previous_authorization_prefix.end(),
+                            [](auto byte) { return byte == 0; }));
+    EXPECT_EQ(second.previous_authorization_prefix, first.authorization_prefix);
+    EXPECT_NE(first.authorization_prefix, second.authorization_prefix);
+    EXPECT_EQ(owner.recorded_evidence(0).authorization_prefix, first.authorization_prefix);
+}
+
 TEST(RestrictedReplay, CanonicalStateAndEnvelopeVerifyIndependently) {
     using Envelope = exchange::CanonicalReplayEnvelope;
     Restricted owner;

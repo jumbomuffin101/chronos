@@ -1,6 +1,7 @@
 #include "chronos/journal/inspection.hpp"
 #include "chronos/journal/posix_storage.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -323,6 +324,8 @@ TEST(StorageReopen, InPlaceChangeAndAllocationFailureLeaveStorageUntouched) {
             auto bytes = read_file(path);
             bytes.back() ^= 1;
             write_file(path, bytes);
+            std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) +
+                                                       std::chrono::seconds(2));
         },
         &manifest);
     EXPECT_EQ(storage::reopen_read_only(temp.path).status, storage::ReopenStatus::Conflict);

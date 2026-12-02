@@ -39,6 +39,36 @@ void *operator new(std::size_t size) {
     throw std::bad_alloc{};
 }
 
+TEST(PublicCaptureAllocation, RecordedEvidenceAllocationFailureDoesNotMutateOwner) {
+    using namespace chronos;
+    exchange::RestrictedReplay owner;
+    exchange::RestrictedReplay::Operation operation{exchange::RestrictedReplay::Kind::Open};
+    operation.args[0] = 1;
+    ASSERT_TRUE(owner.apply(operation).committed);
+    const auto before_state = owner.canonical_state();
+    const auto before_records = owner.records();
+    bool completed = false;
+    int failures = 0;
+    for (int index = 0; index < 32 && !completed; ++index) {
+        allocations_until_failure = index;
+        try {
+            const auto evidence = owner.recorded_evidence(0);
+            allocations_until_failure = -1;
+            EXPECT_EQ(evidence.legacy_record, before_records[0]);
+            completed = true;
+        } catch (const std::bad_alloc &) {
+            allocations_until_failure = -1;
+            ++failures;
+            EXPECT_EQ(owner.canonical_state(), before_state);
+            EXPECT_EQ(owner.records(), before_records);
+            EXPECT_EQ(owner.size(), 1U);
+        }
+    }
+    allocations_until_failure = -1;
+    EXPECT_TRUE(completed);
+    EXPECT_GT(failures, 0);
+}
+
 TEST(PublicCaptureAllocation, SummaryAllocationSweepNeverPublishesPartialEffects) {
     using namespace chronos;
     bool completed = false;
@@ -484,11 +514,15 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationAllocationSweepIsAtomic) {
         R::Operation open{R::Kind::Open};
         open.args[0] = 1;
         const auto before = gated.exact_state();
+        const auto before_prefix = gated.authorization_prefix_for_test();
         allocations_until_failure = index;
         try {
             const auto applied = gated.apply(open);
             allocations_until_failure = -1;
             EXPECT_TRUE(applied.committed);
+            const auto retained = gated.recorded_evidence(0);
+            EXPECT_EQ(chronos::journal::sha256(retained.authorization_request),
+                      retained.authorization_prefix);
             completed = true;
         } catch (const std::bad_alloc &) {
             allocations_until_failure = -1;
@@ -496,6 +530,7 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationAllocationSweepIsAtomic) {
             EXPECT_EQ(gated.exact_state(), before);
             EXPECT_EQ(gated.size(), 0U);
             EXPECT_TRUE(gated.records().empty());
+            EXPECT_EQ(gated.authorization_prefix_for_test(), before_prefix);
         }
         allocations_until_failure = -1;
     }
