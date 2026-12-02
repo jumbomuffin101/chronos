@@ -1,5 +1,6 @@
 #include "chronos/journal/canonical_transaction.hpp"
 #include "chronos/journal/inspection.hpp"
+#include "chronos/journal/semantic_replay.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -177,6 +178,39 @@ int main(int argc, char **argv) {
                 }
 #endif
             }
+            std::vector<std::int64_t> semantic;
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+            namespace sr = chronos::journal::semantic_replay;
+            std::vector<sr::TimingForTest> semantic_stages;
+            std::uint64_t semantic_allocations = 0, semantic_bytes = 0;
+            sr::enable_timing_for_test(true);
+#endif
+            const auto expected_state = chronos::journal::sha256(owner.canonical_state());
+            for (int i = 0; i < 11; ++i) {
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+                allocation_count = 0;
+                allocation_bytes = 0;
+                count_allocations = true;
+#endif
+                const auto start = Clock::now();
+                const auto result = chronos::journal::semantic_replay::verify(path, expected);
+                const auto end = Clock::now();
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+                count_allocations = false;
+#endif
+                if (result.status != chronos::journal::semantic_replay::Status::Verified ||
+                    result.final_state != expected_state || result.operations != count)
+                    return 1;
+                if (i > 0) {
+                    semantic.push_back(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+                    semantic_stages.push_back(sr::timing_for_test());
+                    semantic_allocations += allocation_count;
+                    semantic_bytes += allocation_bytes;
+#endif
+                }
+            }
             rusage rss{};
             if (::getrusage(RUSAGE_SELF, &rss) != 0)
                 return 1;
@@ -189,8 +223,30 @@ int main(int argc, char **argv) {
             report("decode", dec);
             report("hash", hash);
             report("file_verify", verify);
+            report("file_and_semantic", semantic);
             std::cout << '\n';
 #ifdef CHRONOS_STORAGE_TEST_SEAM
+            const auto semantic_stage = [&](const char *name, auto member) {
+                std::vector<std::int64_t> values;
+                for (const auto &s : semantic_stages)
+                    values.push_back(static_cast<std::int64_t>(s.*member));
+                report(name, values);
+            };
+            semantic_stage("semantic_file", &sr::TimingForTest::file_ns);
+            semantic_stage("semantic_initial", &sr::TimingForTest::initial_ns);
+            semantic_stage("semantic_decode", &sr::TimingForTest::decode_ns);
+            semantic_stage("semantic_execution", &sr::TimingForTest::execution_ns);
+            semantic_stage("semantic_outcome", &sr::TimingForTest::outcome_ns);
+            semantic_stage("semantic_canonical", &sr::TimingForTest::canonical_ns);
+            semantic_stage("semantic_evidence", &sr::TimingForTest::evidence_ns);
+            semantic_stage("semantic_comparison", &sr::TimingForTest::comparison_ns);
+            semantic_stage("semantic_legacy_comparison", &sr::TimingForTest::legacy_comparison_ns);
+            semantic_stage("semantic_result", &sr::TimingForTest::result_ns);
+            std::cout << " semantic_avg_allocations="
+                      << static_cast<double>(semantic_allocations) / 10
+                      << " semantic_avg_requested_bytes="
+                      << static_cast<double>(semantic_bytes) / 10 << '\n';
+            sr::enable_timing_for_test(false);
             const auto stage = [&](const char *name, auto member) {
                 std::vector<std::int64_t> values;
                 for (const auto &s : stages)

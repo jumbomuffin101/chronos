@@ -1,5 +1,6 @@
 #include "chronos/journal/canonical_transaction.hpp"
 #include "chronos/journal/inspection.hpp"
+#include "chronos/journal/semantic_replay.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -170,6 +171,27 @@ TEST(BindingAllocation, EncodeAndFileExtractionFailuresNeverPublishPartialState)
         }
     }
     fail_after = -1;
+    EXPECT_TRUE(completed);
+    EXPECT_GT(failures, 0);
+    completed = false;
+    failures = 0;
+    const std::filesystem::path semantic_path(path);
+    for (int i = 0; i < 2048 && !completed; ++i) {
+        fail_after = i;
+        const auto result = chronos::journal::semantic_replay::verify(semantic_path, expected);
+        fail_after = -1;
+        if (result.status == chronos::journal::semantic_replay::Status::Verified) {
+            completed = true;
+        } else {
+            ++failures;
+            EXPECT_EQ(result.status, chronos::journal::semantic_replay::Status::ResourceFailure);
+            EXPECT_EQ(result.operations, 0U);
+            EXPECT_EQ(result.terminal.lsn, 0U);
+            EXPECT_EQ(read(std::filesystem::path(path) / "chronos-stor01.journal"), before_journal);
+            EXPECT_EQ(read(std::filesystem::path(path) / "chronos-stor01.manifest"),
+                      before_manifest);
+        }
+    }
     EXPECT_TRUE(completed);
     EXPECT_GT(failures, 0);
 }
