@@ -4,6 +4,11 @@
 
 namespace chronos::journal::prepared_storage_binding {
 
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+void enable_timing_for_test(bool enabled) noexcept;
+[[nodiscard]] std::uint64_t last_envelope_timing_for_test() noexcept;
+#endif
+
 // Experimental, in-memory staging only. This is neither an authorization
 // capability nor proof that an owner prepared these bytes before installation.
 class Binding final {

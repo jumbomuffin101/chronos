@@ -1,3 +1,4 @@
+#include "chronos/exchange/prepared_handoff.hpp"
 #include "chronos/journal/canonical_transaction.hpp"
 #include "chronos/journal/inspection.hpp"
 #include "chronos/journal/prepared_storage_binding.hpp"
@@ -13,6 +14,66 @@
 
 namespace {
 thread_local int fail_after = -1;
+thread_local void (*cleanup_hook)() noexcept = nullptr;
+thread_local chronos::exchange::PreparedHandoff *cleanup_owner = nullptr;
+thread_local bool cleanup_rejected = false;
+} // namespace
+
+TEST(PreparedHandoffAllocation, EveryPreparationFailureLeavesOwnerUnchanged) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    using Replay = chronos::exchange::RestrictedReplay;
+    Handoff::Identity recorder{}, epoch{};
+    recorder[0] = 1;
+    epoch[0] = 2;
+    Replay::Operation operation{Replay::Kind::Open};
+    operation.args[0] = 1;
+    int failures = 0;
+    bool completed = false;
+    for (int i = 0; i < 1024 && !completed; ++i) {
+        Handoff owner(recorder, epoch);
+        const auto before = owner.canonical_state();
+        const auto terminal = owner.simulated_boundary();
+        fail_after = i;
+        try {
+            const auto result = owner.apply(operation);
+            fail_after = -1;
+            EXPECT_TRUE(result.committed);
+            completed = true;
+        } catch (const std::bad_alloc &) {
+            fail_after = -1;
+            ++failures;
+            EXPECT_EQ(owner.size(), 0U);
+            EXPECT_EQ(owner.canonical_state(), before);
+            EXPECT_EQ(owner.simulated_boundary().prefix, terminal.prefix);
+            EXPECT_EQ(owner.state(), Replay::AuthorizationState::Idle);
+        }
+    }
+    fail_after = -1;
+    EXPECT_TRUE(completed);
+    EXPECT_GT(failures, 0);
+}
+
+TEST(PreparedHandoffAllocation, PublicationPerformsNoAllocationAfterDecisionBoundary) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    using Replay = chronos::exchange::RestrictedReplay;
+    Handoff::Identity recorder{}, epoch{};
+    recorder[0] = 1;
+    epoch[0] = 2;
+    Handoff owner(recorder, epoch);
+    Replay::Operation operation{Replay::Kind::Open};
+    operation.args[0] = 1;
+    owner.hook_for_test([](void *, std::span<const std::uint8_t>) { fail_after = 0; }, nullptr);
+    try {
+        const auto result = owner.apply(operation);
+        const auto remaining = fail_after;
+        fail_after = -1;
+        EXPECT_TRUE(result.committed);
+        EXPECT_EQ(remaining, 0);
+        EXPECT_EQ(owner.size(), 1U);
+    } catch (...) {
+        fail_after = -1;
+        throw;
+    }
 }
 void *operator new(std::size_t n) {
     if (fail_after == 0) {
@@ -25,8 +86,15 @@ void *operator new(std::size_t n) {
         return p;
     throw std::bad_alloc{};
 }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete(void *p) noexcept {
+    if (cleanup_hook) {
+        const auto hook = cleanup_hook;
+        cleanup_hook = nullptr;
+        hook();
+    }
+    std::free(p);
+}
+void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
 void *operator new(std::size_t n, const std::nothrow_t &) noexcept {
     try {
         return ::operator new(n);
@@ -39,6 +107,41 @@ void operator delete(void *p, const std::nothrow_t &) noexcept { ::operator dele
 namespace ct = chronos::journal::canonical_transaction;
 namespace ps = chronos::journal::posix_storage;
 using Replay = chronos::exchange::RestrictedReplay;
+
+TEST(PreparedHandoffAllocation, ReentrantCleanupCannotMutateTheOwner) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    Handoff::Identity recorder{}, epoch{};
+    recorder[0] = 1;
+    epoch[0] = 2;
+    Handoff owner(recorder, epoch);
+    Replay::Operation operation{Replay::Kind::Open};
+    operation.args[0] = 1;
+    const auto initial = owner.canonical_state();
+    cleanup_owner = &owner;
+    cleanup_rejected = false;
+    owner.stage_failure_hook_for_test(
+        [](void *) {
+            cleanup_hook = []() noexcept {
+                try {
+                    Replay::Operation nested{Replay::Kind::Open};
+                    nested.args[0] = 2;
+                    (void)cleanup_owner->apply(nested);
+                } catch (const std::logic_error &) {
+                    cleanup_rejected = true;
+                } catch (...) {
+                }
+            };
+        },
+        nullptr);
+    owner.fail_stage_for_test(Handoff::PreparationStage::Legacy);
+    EXPECT_THROW((void)owner.apply(operation), std::bad_alloc);
+    cleanup_hook = nullptr;
+    cleanup_owner = nullptr;
+    EXPECT_TRUE(cleanup_rejected);
+    EXPECT_EQ(owner.canonical_state(), initial);
+    EXPECT_EQ(owner.size(), 0U);
+    EXPECT_EQ(owner.state(), Replay::AuthorizationState::Idle);
+}
 
 TEST(BindingAllocation, EncodeAndFileExtractionFailuresNeverPublishPartialState) {
     char path[] = "/tmp/chronos-binding-alloc-XXXXXX";

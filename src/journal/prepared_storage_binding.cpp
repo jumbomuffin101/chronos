@@ -3,8 +3,19 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+#include <chrono>
+#endif
 
 namespace chronos::journal::prepared_storage_binding {
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+namespace {
+thread_local bool timing_enabled = false;
+thread_local std::uint64_t envelope_ns = 0;
+} // namespace
+void enable_timing_for_test(bool enabled) noexcept { timing_enabled = enabled; }
+std::uint64_t last_envelope_timing_for_test() noexcept { return envelope_ns; }
+#endif
 Binding::Binding(const posix_storage::Identity &identity, const posix_storage::Boundary &previous,
                  const exchange::RestrictedReplay::RecordedEvidence &evidence) {
     using namespace posix_storage;
@@ -20,7 +31,18 @@ Binding::Binding(const posix_storage::Identity &identity, const posix_storage::B
         throw std::invalid_argument("invalid fresh-profile transaction binding");
     if (previous.lsn == 0 && nonzero(evidence.previous_authorization_prefix))
         throw std::invalid_argument("fresh recorder prefix must be zero");
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+    const auto envelope_start = std::chrono::steady_clock::now();
+#endif
     payload_ = canonical_transaction::encode(identity, evidence);
+#ifdef CHRONOS_STORAGE_TEST_SEAM
+    envelope_ns =
+        timing_enabled
+            ? static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now() - envelope_start)
+                                             .count())
+            : 0;
+#endif
     const auto decoded = canonical_transaction::decode(payload_);
     if (decoded.status != canonical_transaction::DecodeStatus::Valid || !decoded.value.gated ||
         decoded.value.sequence != evidence.sequence ||

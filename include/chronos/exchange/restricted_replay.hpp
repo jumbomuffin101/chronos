@@ -17,6 +17,7 @@ namespace chronos::exchange {
 // Experimental in-memory domain only. No gateway attachment or durable format.
 class RestrictedReplay final {
     friend class CanonicalReplayEnvelope;
+    friend class PreparedHandoff;
 #ifdef CHRONOS_TEST_ID_SEAM
     friend class AuthorizationTestHarness;
 #endif
@@ -79,6 +80,7 @@ class RestrictedReplay final {
     enum class AuthorizationState {
         Idle,
         Preparing,
+        Prepared,
         AwaitingDecision,
         Authorized,
         Installed,
@@ -114,6 +116,7 @@ class RestrictedReplay final {
         if (authorization_state_ == AuthorizationState::FailedStop)
             throw std::logic_error("restricted authorization failed stopped");
         if (authorization_state_ == AuthorizationState::Preparing ||
+            authorization_state_ == AuthorizationState::Prepared ||
             authorization_state_ == AuthorizationState::AwaitingDecision ||
             authorization_state_ == AuthorizationState::Authorized)
             throw std::logic_error("restricted authorization already pending");
@@ -378,55 +381,50 @@ class RestrictedReplay final {
       private:
         const RestrictedReplay *owner_;
     };
+    void make_authorization_request(const Operation &op, std::uint64_t outcome,
+                                    const InstalledRecord &record, Bytes &request) const {
+        constexpr std::size_t limit = 140000;
+        if (record.legacy.size() > limit - 400 ||
+            record.canonical.size() > limit - 400 - record.legacy.size())
+            throw std::length_error("authorization request capacity");
+        request.reserve(400 + record.legacy.size() + record.canonical.size());
+        put(request, 0x4348524155544833ULL);
+        request.insert(request.end(), authorization_identity_.begin(),
+                       authorization_identity_.end());
+        // Fixed restricted configuration plus the per-owner capacity.
+        put(request, 16);
+        put(request, 128);
+        put(request, 128);
+        put(request, 128);
+        put(request, capacity_);
+        put(request, count_ + 1);
+        request.insert(request.end(), authorization_prefix_.begin(), authorization_prefix_.end());
+        put(request, static_cast<std::uint64_t>(op.kind));
+        for (auto arg : op.args)
+            put(request, arg);
+        put(request, outcome);
+        put(request, record.legacy.size());
+        request.insert(request.end(), record.legacy.begin(), record.legacy.end());
+        put(request, record.canonical.size());
+        request.insert(request.end(), record.canonical.begin(), record.canonical.end());
+        const auto config = journal::sha256(std::span<const std::uint8_t>(request).subspan(24, 40));
+        const auto record_digest = journal::sha256(record.legacy);
+        const auto state_digest = journal::sha256(record.canonical);
+        put(request, 1); // authorization schema
+        request.insert(request.end(), config.begin(), config.end());
+        request.insert(request.end(), initial_state_identity_.begin(),
+                       initial_state_identity_.end());
+        request.insert(request.end(), record_digest.begin(), record_digest.end());
+        request.insert(request.end(), state_digest.begin(), state_digest.end());
+        if (request.size() > limit)
+            throw std::length_error("authorization request capacity");
+    }
     // The only authority in this milestone is this sealed in-memory decision
     // source. No externally supplied token, callback or persistence is used.
     [[nodiscard]] bool authorize_prepared(const Operation &op, std::uint64_t outcome,
                                           const InstalledRecord &record, Bytes &request) {
-        constexpr std::size_t limit = 140000;
         authorization_state_ = AuthorizationState::Preparing;
-        try {
-            if (record.legacy.size() > limit - 400 ||
-                record.canonical.size() > limit - 400 - record.legacy.size())
-                throw std::length_error("authorization request capacity");
-            request.reserve(400 + record.legacy.size() + record.canonical.size());
-            put(request, 0x4348524155544833ULL);
-            request.insert(request.end(), authorization_identity_.begin(),
-                           authorization_identity_.end());
-            // Fixed restricted configuration plus the per-owner capacity.
-            put(request, 16);
-            put(request, 128);
-            put(request, 128);
-            put(request, 128);
-            put(request, capacity_);
-            put(request, count_ + 1);
-            request.insert(request.end(), authorization_prefix_.begin(),
-                           authorization_prefix_.end());
-            put(request, static_cast<std::uint64_t>(op.kind));
-            for (auto arg : op.args)
-                put(request, arg);
-            put(request, outcome);
-            put(request, record.legacy.size());
-            request.insert(request.end(), record.legacy.begin(), record.legacy.end());
-            put(request, record.canonical.size());
-            request.insert(request.end(), record.canonical.begin(), record.canonical.end());
-            const auto config =
-                journal::sha256(std::span<const std::uint8_t>(request).subspan(24, 40));
-            const auto record_digest = journal::sha256(record.legacy);
-            const auto state_digest = journal::sha256(record.canonical);
-            put(request, 1); // authorization schema
-            request.insert(request.end(), config.begin(), config.end());
-            request.insert(request.end(), initial_state_identity_.begin(),
-                           initial_state_identity_.end());
-            request.insert(request.end(), record_digest.begin(), record_digest.end());
-            request.insert(request.end(), state_digest.begin(), state_digest.end());
-            if (request.size() > limit)
-                throw std::length_error("authorization request capacity");
-        } catch (...) {
-            // The outer preparation guard remains active while request,
-            // record and candidate temporaries unwind; resetting here would
-            // permit reentrant mutation from an allocator cleanup hook.
-            throw;
-        }
+        make_authorization_request(op, outcome, record, request);
         const auto expected = journal::sha256(request);
         const AuthorizationRequest immutable{this, request, expected};
         AuthorizationSession session(*this, authority_, expected, request.size());
@@ -511,6 +509,9 @@ class RestrictedReplay final {
 
     [[nodiscard]] static std::unique_ptr<Exchange> fresh() {
         return Exchange::isolated(16, 128, 128, 128, 0, 0);
+    }
+    [[nodiscard]] std::unique_ptr<Exchange> clone_candidate() const {
+        return state_->clone_restricted_isolated();
     }
     void require_owner() const {
         if (owner_ != context())
