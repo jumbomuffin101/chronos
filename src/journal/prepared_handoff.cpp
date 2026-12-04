@@ -54,6 +54,8 @@ std::span<const std::uint8_t> PreparedHandoff::payload(std::size_t index) const 
 RestrictedReplay::Applied PreparedHandoff::apply(const Replay::Operation &operation) {
     replay_.require_owner();
     using State = Replay::AuthorizationState;
+    if (transaction_active_)
+        throw std::logic_error("handoff call already active");
     if (replay_.authorization_state_ == State::FailedStop)
         throw std::logic_error("handoff failed stopped");
     if (replay_.authorization_state_ == State::Preparing ||
@@ -68,11 +70,14 @@ RestrictedReplay::Applied PreparedHandoff::apply(const Replay::Operation &operat
         throw std::length_error("handoff capacity");
     struct Guard {
         State &state;
+        bool &active;
         ~Guard() noexcept {
             if (state == State::Preparing || state == State::Prepared)
                 state = State::Idle;
+            active = false;
         }
-    } guard{replay_.authorization_state_};
+    } guard{replay_.authorization_state_, transaction_active_};
+    transaction_active_ = true;
 #ifdef CHRONOS_STORAGE_TEST_SEAM
     timing_ = {};
     binding::enable_timing_for_test(timing_enabled_);

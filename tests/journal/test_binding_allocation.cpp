@@ -143,6 +143,52 @@ TEST(PreparedHandoffAllocation, ReentrantCleanupCannotMutateTheOwner) {
     EXPECT_EQ(owner.state(), Replay::AuthorizationState::Idle);
 }
 
+TEST(PreparedHandoffAllocation, CleanupCannotReenterAfterRefusalOrPublication) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    for (const auto fault : {Handoff::Fault::Refuse, Handoff::Fault::None}) {
+        SCOPED_TRACE(static_cast<int>(fault));
+        Handoff::Identity recorder{}, epoch{};
+        recorder[0] = 1;
+        epoch[0] = 2;
+        Handoff owner(recorder, epoch);
+        Replay::Operation operation{Replay::Kind::Open};
+        operation.args[0] = 1;
+        const auto initial = owner.canonical_state();
+        const auto terminal = owner.simulated_boundary();
+        cleanup_owner = &owner;
+        cleanup_rejected = false;
+        owner.fault_for_test(fault);
+        owner.hook_for_test(
+            [](void *, std::span<const std::uint8_t>) {
+                cleanup_hook = []() noexcept {
+                    try {
+                        Replay::Operation nested{Replay::Kind::Open};
+                        nested.args[0] = 2;
+                        (void)cleanup_owner->apply(nested);
+                    } catch (const std::logic_error &) {
+                        cleanup_rejected = true;
+                    } catch (...) {
+                    }
+                };
+            },
+            nullptr);
+        const auto result = owner.apply(operation);
+        cleanup_hook = nullptr;
+        cleanup_owner = nullptr;
+        EXPECT_TRUE(cleanup_rejected);
+        EXPECT_EQ(result.committed, fault == Handoff::Fault::None);
+        EXPECT_EQ(owner.size(), fault == Handoff::Fault::None ? 1U : 0U);
+        if (fault == Handoff::Fault::Refuse) {
+            EXPECT_EQ(owner.canonical_state(), initial);
+            EXPECT_EQ(owner.simulated_boundary().lsn, terminal.lsn);
+            EXPECT_EQ(owner.simulated_boundary().offset, terminal.offset);
+            EXPECT_EQ(owner.simulated_boundary().prefix, terminal.prefix);
+        } else {
+            EXPECT_EQ(owner.simulated_boundary().lsn, terminal.lsn + 1);
+        }
+    }
+}
+
 TEST(BindingAllocation, EncodeAndFileExtractionFailuresNeverPublishPartialState) {
     char path[] = "/tmp/chronos-binding-alloc-XXXXXX";
     ASSERT_NE(::mkdtemp(path), nullptr);

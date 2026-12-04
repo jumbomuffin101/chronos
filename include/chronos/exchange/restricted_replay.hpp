@@ -113,6 +113,8 @@ class RestrictedReplay final {
     // publication. False commit is a deliberate abort, not an admitted record.
     [[nodiscard]] Applied apply(const Operation &op, bool commit = true) {
         require_owner();
+        if (apply_active_)
+            throw std::logic_error("restricted authorization already pending");
         if (authorization_state_ == AuthorizationState::FailedStop)
             throw std::logic_error("restricted authorization failed stopped");
         if (authorization_state_ == AuthorizationState::Preparing ||
@@ -129,11 +131,14 @@ class RestrictedReplay final {
         struct PreparationGuard {
             AuthorizationState &state;
             bool active;
+            bool &call_active;
             ~PreparationGuard() noexcept {
                 if (active && state == AuthorizationState::Preparing)
                     state = AuthorizationState::Idle;
+                call_active = false;
             }
-        } guard{authorization_state_, authorized_mode_};
+        } guard{authorization_state_, authorized_mode_, apply_active_};
+        apply_active_ = true;
         if (authorized_mode_)
             authorization_state_ = AuthorizationState::Preparing;
         auto candidate = state_->clone_restricted_isolated();
@@ -672,6 +677,7 @@ class RestrictedReplay final {
     std::size_t capacity_;
     std::size_t count_ = 0;
     std::size_t canonical_limit_ = 65536;
+    bool apply_active_ = false;
     std::array<std::unique_ptr<InstalledRecord>, max_operations> records_{};
     bool authorized_mode_ = false;
     OwnerAuthority authority_{*this};

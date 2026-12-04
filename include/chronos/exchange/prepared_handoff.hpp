@@ -97,6 +97,8 @@ class PreparedHandoff final {
 #endif
 
   private:
+    // Remains set until all transaction temporaries have been destroyed.
+    bool transaction_active_ = false;
     Replay replay_;
     journal::posix_storage::Identity identity_{};
     journal::posix_storage::Boundary terminal_{};

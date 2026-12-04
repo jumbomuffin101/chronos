@@ -895,6 +895,74 @@ TEST(PublicCaptureAllocation, RecorderAuthorizationRejectsReentryDuringFailureCl
     EXPECT_GT(observed, 0);
 }
 
+TEST(PublicCaptureAllocation, RecorderRejectsReentryDuringRefusalAndPublicationCleanup) {
+    using R = chronos::exchange::RestrictedReplay;
+    static thread_local R *current = nullptr;
+    static thread_local bool rejected = false;
+    for (const bool refusal : {false, true}) {
+        SCOPED_TRACE(refusal);
+        R::AuthorizationIdentity identity{};
+        identity[0] = 1;
+        R owner(R::InMemoryAuthorization{}, identity);
+        R::Operation open{R::Kind::Open};
+        open.args[0] = 1;
+        const auto before = owner.canonical_state();
+        const auto prefix = owner.authorization_prefix_for_test();
+        current = &owner;
+        rejected = false;
+        owner.authorization_fault_for_test(refusal ? R::AuthorizationFaultForTest::Refuse
+                                                   : R::AuthorizationFaultForTest::None);
+        owner.authorization_hook_for_test(
+            [](void *) {
+                deallocation_hook = []() noexcept {
+                    try {
+                        R::Operation nested{R::Kind::Open};
+                        nested.args[0] = 2;
+                        (void)current->apply(nested);
+                    } catch (const std::logic_error &) {
+                        rejected = true;
+                    } catch (...) {
+                    }
+                };
+            },
+            nullptr);
+        const auto applied = owner.apply(open);
+        deallocation_hook = nullptr;
+        current = nullptr;
+        EXPECT_TRUE(rejected);
+        EXPECT_EQ(applied.committed, !refusal);
+        EXPECT_EQ(owner.size(), refusal ? 0U : 1U);
+        if (refusal) {
+            EXPECT_EQ(owner.canonical_state(), before);
+            EXPECT_EQ(owner.authorization_prefix_for_test(), prefix);
+        }
+    }
+    R direct;
+    R::Operation open{R::Kind::Open};
+    open.args[0] = 1;
+    current = &direct;
+    rejected = false;
+    allocation_hook = [] {
+        deallocation_hook = []() noexcept {
+            try {
+                R::Operation nested{R::Kind::Open};
+                nested.args[0] = 2;
+                (void)current->apply(nested);
+            } catch (const std::logic_error &) {
+                rejected = true;
+            } catch (...) {
+            }
+        };
+    };
+    const auto applied = direct.apply(open);
+    allocation_hook = nullptr;
+    deallocation_hook = nullptr;
+    current = nullptr;
+    EXPECT_TRUE(applied.committed);
+    EXPECT_TRUE(rejected);
+    EXPECT_EQ(direct.size(), 1U);
+}
+
 TEST(PublicCaptureAllocation, CanonicalEnvelopeAllocationFailureLeavesOwnerUnchanged) {
     using namespace chronos;
     exchange::RestrictedReplay owner;
