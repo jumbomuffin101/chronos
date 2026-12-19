@@ -21,10 +21,25 @@ export default function Home() {
   const socket = useRef<WebSocket | null>(null),
     nextOrder = useRef(0n),
     nextCommand = useRef(0n),
-    selected = useRef(1);
+    selected = useRef(1),
+    pinned = useRef<string | undefined>(undefined);
+  const enabled =
+    state.privateStatus === "connected" &&
+    (!state.recovery ||
+      (state.recovery === "active" && state.feed === "live" && !state.busy));
+  useEffect(() => {
+    if (state.receipt && socket.current?.readyState === WebSocket.OPEN)
+      socket.current.send(
+        JSON.stringify({
+          type: "report.received",
+          sequence: state.receipt.sequence,
+        }),
+      );
+  }, [state.receipt]);
   useEffect(() => {
     let disposed = false;
     let opened = false;
+    let identified = false;
     const ws = new WebSocket(
       process.env.NEXT_PUBLIC_ADAPTER_URL ?? "ws://127.0.0.1:8090/ws",
     );
@@ -38,6 +53,25 @@ export default function Home() {
     ws.onmessage = (event) => {
       if (disposed) return;
       const m = JSON.parse(event.data) as ServerMessage;
+      if (!identified && pinned.current && m.type !== "recovery.login") {
+        ws.close();
+        return;
+      }
+      identified = true;
+      if (m.type === "recovery.restore") {
+        if (pinned.current && pinned.current !== m.epoch) {
+          ws.close();
+          return;
+        }
+        pinned.current = m.epoch;
+        nextCommand.current = BigInt(m.count);
+        nextOrder.current = 0n;
+      }
+      if (
+        m.type === "order.submit" &&
+        BigInt(m.clientOrderId) > nextOrder.current
+      )
+        nextOrder.current = BigInt(m.clientOrderId);
       dispatch({ type: "message", message: m, at: Date.now() });
       if (
         m.type === "connection.status" &&
@@ -95,6 +129,7 @@ export default function Home() {
   }
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!enabled) return;
     const error = validateOrder(quantity, price, kind);
     if (error) {
       dispatch({ type: "notice", text: error });
@@ -131,6 +166,7 @@ export default function Home() {
     }
   }
   function cancel(id: string) {
+    if (!enabled) return;
     const browserId = `cancel_${++nextCommand.current}`;
     if (send({ type: "order.cancel", browserId, clientOrderId: id }))
       dispatch({ type: "cancel", id, browserId });
@@ -151,6 +187,9 @@ export default function Home() {
         <div className="top-meta" role="status" aria-live="polite">
           <span className="symbol-chip">SYMBOL {state.symbol}</span>
           <span className="environment">● LOCAL SIMULATION</span>
+          <span className="tag">
+            {state.recovery ? "DURABLE V4" : "VOLATILE V3"}
+          </span>
           <span
             className={state.browserStatus === "connected" ? "live" : "warn"}
           >
@@ -176,37 +215,104 @@ export default function Home() {
           <span className={state.feed === "live" ? "live" : "warn"}>
             ● FEED {state.feed.toUpperCase()}
           </span>
-          {state.sessionUncertain &&
+          {!state.recovery &&
+            state.sessionUncertain &&
             state.privateStatus === "connected" &&
             state.publicStatus === "connected" && (
               <span className="warn">● NEW SESSION · NO RECOVERY</span>
             )}
-          {(state.privateStatus === "disconnected" ||
-            state.publicStatus === "disconnected") && (
-            <button
-              className="link-button"
-              onClick={() => {
-                const old = socket.current;
-                if (old) {
-                  old.onopen = null;
-                  old.onmessage = null;
-                  old.onerror = null;
-                  old.onclose = null;
-                  old.close();
-                  socket.current = null;
-                }
-                dispatch({ type: "disconnect" });
-                dispatch({ type: "new-session" });
-                setGeneration((x) => x + 1);
-              }}
-            >
-              New session
-            </button>
-          )}
+          {!state.recovery &&
+            (state.privateStatus === "disconnected" ||
+              state.publicStatus === "disconnected") && (
+              <button
+                className="link-button"
+                onClick={() => {
+                  const old = socket.current;
+                  if (old) {
+                    old.onopen = null;
+                    old.onmessage = null;
+                    old.onerror = null;
+                    old.onclose = null;
+                    old.close();
+                    socket.current = null;
+                  }
+                  dispatch({ type: "disconnect" });
+                  dispatch({ type: "new-session" });
+                  setGeneration((x) => x + 1);
+                }}
+              >
+                New session
+              </button>
+            )}
         </div>
       </header>
       <div className="workspace">
-        {state.sessionUncertain && (
+        {state.recovery && (
+          <section className="recovery" aria-label="Durable session">
+            {state.browserStatus !== "connected" ? (
+              <>
+                <strong>Adapter unavailable · session locked</strong>
+                <button
+                  onClick={() => {
+                    dispatch({ type: "new-session" });
+                    setGeneration((x) => x + 1);
+                  }}
+                >
+                  Connect adapter
+                </button>
+              </>
+            ) : state.recovery === "login" ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const input = e.currentTarget.elements.namedItem(
+                    "operator",
+                  ) as HTMLInputElement;
+                  send({ type: "login", code: input.value });
+                  input.value = "";
+                }}
+              >
+                <label>
+                  Operator code{" "}
+                  <input
+                    name="operator"
+                    type="password"
+                    autoComplete="off"
+                    required
+                    pattern="[a-f0-9]{64}"
+                  />
+                </label>
+                <button>Unlock simulation</button>
+              </form>
+            ) : (
+              <>
+                <strong>
+                  {state.recovery === "offline"
+                    ? "Gateway unavailable"
+                    : enabled
+                      ? "Session live"
+                      : "Reconciling"}
+                </strong>
+                <span>
+                  Epoch {state.epoch?.slice(0, 8)} · Last report{" "}
+                  {state.latest ?? "—"}
+                </span>
+                {state.recovery === "offline" && (
+                  <>
+                    <span>
+                      Orders may remain open. Inspect and resume the gateway
+                      before retrying unresolved requests.
+                    </span>
+                    <button onClick={() => send({ type: "reconnect" })}>
+                      Reconnect and reconcile
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        )}
+        {!state.recovery && state.sessionUncertain && (
           <div className="session-warning" role="status">
             Previous session outcomes may be uncertain; resting orders may
             remain. A new session cannot recover them.
@@ -228,7 +334,7 @@ export default function Home() {
               onChange={(e) => setSymbolInput(e.target.value)}
               inputMode="numeric"
             />
-            <button>Load</button>
+            <button disabled={!!state.recovery && !enabled}>Load</button>
           </form>
         </div>
         <section className="overview" aria-label="Market overview">
@@ -372,7 +478,11 @@ export default function Home() {
               <div className="panel-head">
                 <div>
                   <h2>My orders & executions</h2>
-                  <p>Session-observed only · not recoverable account history</p>
+                  <p>
+                    {state.recovery
+                      ? "Operator session · confirmed execution reports"
+                      : "Session-observed only · not recoverable account history"}
+                  </p>
                 </div>
                 <span className="tag">PRIVATE SESSION</span>
               </div>
@@ -421,7 +531,7 @@ export default function Home() {
                           ) && (
                             <button
                               className="link-button"
-                              disabled={state.privateStatus !== "connected"}
+                              disabled={!enabled}
                               onClick={() => cancel(o.id)}
                             >
                               Cancel
@@ -514,7 +624,7 @@ export default function Home() {
                 className={
                   side === "buy" ? "submit buy-button" : "submit sell-button"
                 }
-                disabled={state.privateStatus !== "connected"}
+                disabled={!enabled}
               >
                 Submit {side} order
               </button>
@@ -529,15 +639,30 @@ export default function Home() {
             <div className="availability">
               <b>ACCOUNT DATA</b>
               <p>
-                Positions, balances and P&amp;L are unavailable from the current
-                protocol.
+                {state.recovery ? (
+                  <>
+                    Net fills · symbol {state.symbol} ·{" "}
+                    {format(state.position?.[state.symbol] ?? "0")} units
+                    <br />
+                    From session reports only
+                  </>
+                ) : (
+                  <>
+                    Positions, balances and P&amp;L are unavailable from the
+                    current protocol.
+                  </>
+                )}
               </p>
             </div>
           </aside>
         </div>
         <footer>
           CHRONOS · LOCAL DEVELOPMENT{" "}
-          <span>Simulated data only · no durable recovery</span>
+          <span>
+            {state.recovery
+              ? "Simulated data only · experimental recovery"
+              : "Simulated data only · no durable recovery"}
+          </span>
         </footer>
       </div>
     </main>

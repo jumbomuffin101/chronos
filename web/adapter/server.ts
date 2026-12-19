@@ -2,6 +2,7 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { ExchangeConnection } from "./connection";
+import { loadRecovery, type Recovery, type Notice } from "./recovery";
 import { I64_MAX, symbol, uint } from "./protocol";
 
 const MAX_CLIENTS = 8;
@@ -18,7 +19,133 @@ function plain(value: unknown): Record<string, unknown> {
     throw new Error("expected object");
   return value as Record<string, unknown>;
 }
-export function createAdapter(gatewayPort: number, allowedOrigin: string) {
+function durableSession(
+  ws: WebSocket,
+  port: number,
+  session: Recovery,
+  send: (n: Notice) => void,
+) {
+  let authorized = false,
+    closed = false;
+  let pair:
+    { orders: ExchangeConnection; feed: ExchangeConnection } | undefined;
+  const timeout = setTimeout(() => {
+    if (!authorized) ws.terminate();
+  }, 60000);
+  function disconnect() {
+    const previous = pair;
+    pair = undefined;
+    previous?.orders.stop();
+    previous?.feed.stop();
+    if (authorized) session.resetTransport();
+  }
+  function connect() {
+    if (pair || closed || !authorized) throw Error("invalid reconnect");
+    const emit = (msg: Notice) => {
+      if (!pair || closed) return;
+      if (msg.type === "connection.status" && msg.state === "disconnected") {
+        disconnect();
+        send({ type: "recovery.offline" });
+        return;
+      }
+      session.market(msg);
+      send(msg);
+    };
+    pair = {
+      orders: new ExchangeConnection(port, "private", emit, session),
+      feed: new ExchangeConnection(port, "public", emit, session),
+    };
+    session.restore(send);
+    pair.orders.start();
+    pair.feed.start();
+  }
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timeout);
+    disconnect();
+    if (authorized) session.release();
+  };
+  ws.once("error", stop);
+  ws.once("close", stop);
+  send({ type: "recovery.login" });
+  ws.on("message", (data, binary) => {
+    if (closed) return;
+    let browserId: string | undefined;
+    try {
+      if (binary) throw Error();
+      const c = plain(JSON.parse(data.toString()));
+      if (!authorized) {
+        if (c.type !== "login" || !session.acquire(c.code)) {
+          ws.close(1008, "Operator login refused");
+          return;
+        }
+        authorized = true;
+        clearTimeout(timeout);
+        connect();
+        return;
+      }
+      if (c.type === "reconnect") {
+        connect();
+        return;
+      }
+      if (!pair) throw Error();
+      if (c.type === "report.received") {
+        pair.orders.receipt(uint(c.sequence));
+        return;
+      }
+      if (c.type === "subscribe") {
+        pair.feed.subscribe(symbol(c.symbol));
+        return;
+      }
+      if (c.type === "unsubscribe") {
+        pair.feed.unsubscribe(symbol(c.symbol));
+        return;
+      }
+      if (
+        typeof c.browserId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(c.browserId)
+      )
+        throw Error();
+      browserId = c.browserId;
+      const clientOrderId = uint(c.clientOrderId).toString();
+      if (c.type === "order.cancel")
+        pair.orders.durableOrder({ type: c.type, browserId, clientOrderId });
+      else if (
+        c.type === "order.submit" &&
+        (c.side === "buy" || c.side === "sell") &&
+        (c.orderType === "market" || c.orderType === "limit")
+      ) {
+        pair.orders.durableOrder({
+          type: c.type,
+          browserId,
+          clientOrderId,
+          side: c.side,
+          orderType: c.orderType,
+          symbol: symbol(c.symbol),
+          price: uint(c.price, I64_MAX).toString(),
+          quantity: uint(c.quantity).toString(),
+        });
+      } else throw Error();
+    } catch {
+      if (browserId)
+        send({
+          type: "command.error",
+          browserId,
+          message: "Request refused locally. Check session and order fields.",
+        });
+      else if (authorized) {
+        disconnect();
+        send({ type: "recovery.offline" });
+      } else ws.close(1008);
+    }
+  });
+}
+export function createAdapter(
+  gatewayPort: number,
+  allowedOrigin: string,
+  recovery?: Recovery,
+) {
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200);
@@ -64,6 +191,10 @@ export function createAdapter(gatewayPort: number, allowedOrigin: string) {
         if (error) ws.terminate();
       });
     };
+    if (recovery) {
+      durableSession(ws, gatewayPort, recovery, send);
+      return;
+    }
     const privateFlow = new ExchangeConnection(gatewayPort, "private", send);
     const publicFlow = new ExchangeConnection(gatewayPort, "public", send);
     privateFlow.start();
@@ -152,7 +283,7 @@ if (
   const gatewayPort = port(process.env.CHRONOS_GATEWAY_PORT, 8088);
   const adapterPort = port(process.env.CHRONOS_ADAPTER_PORT, 8090);
   const origin = process.env.CHRONOS_WEB_ORIGIN ?? "http://127.0.0.1:3000";
-  const adapter = createAdapter(gatewayPort, origin);
+  const adapter = createAdapter(gatewayPort, origin, loadRecovery(process.env));
   adapter.server.listen(adapterPort, "127.0.0.1", () =>
     console.log(`Chronos adapter: 127.0.0.1:${adapterPort}`),
   );

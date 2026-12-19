@@ -14,6 +14,10 @@ export type BrowserCommand =
   | { type: "order.cancel"; browserId: string; clientOrderId: string };
 
 export type ServerMessage =
+  | Extract<BrowserCommand, { type: "order.submit" | "order.cancel" }>
+  | { type: "recovery.login" | "recovery.offline" }
+  | { type: "recovery.restore"; epoch: string; count: number }
+  | { type: "recovery.progress"; busy: boolean }
   | {
       type: "connection.status";
       flow: "private" | "public";
@@ -41,6 +45,7 @@ export type ServerMessage =
       requestId: string;
       browserId?: string;
       sequence: string;
+      archived?: boolean;
       commandSequence: string;
       clientOrderId: string;
       internalOrderId: string;

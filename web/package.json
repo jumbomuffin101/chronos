@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "format:check": "prettier --check adapter app e2e package.json tsconfig.json postcss.config.mjs eslint.config.mjs next.config.mjs",
     "test": "node --import tsx --test adapter/*.test.ts app/*.test.ts app/*.test.tsx",
-    "test:e2e": "node --test e2e/*.test.mjs"
+    "test:e2e": "node --test e2e/*.test.mjs",
+    "test:recovery": "node --test e2e/recovery.mjs"
   },
   "dependencies": {
     "lightweight-charts": "5.3.0",

@@ -21,6 +21,7 @@ export enum Type {
   Unsubscribe = 21,
   MarketAck = 22,
   MarketData = 23,
+  ReportAck = 24,
 }
 const sizes: Partial<Record<Type, number>> = {
   [Type.Hello]: 0,
@@ -37,6 +38,8 @@ const sizes: Partial<Record<Type, number>> = {
   [Type.MarketAck]: 5,
   [Type.MarketData]: 61,
 };
+const durableSizes = { ...sizes, [Type.Hello]: 56, [Type.ReportAck]: 8 };
+export type Version = 3 | 4;
 export type Frame = { type: Type; requestId: bigint; payload: Buffer };
 
 export function uint(text: unknown, max = U64_MAX): bigint {
@@ -63,19 +66,21 @@ export function symbol(value: unknown): number {
 export function frame(
   type: Type,
   id: bigint,
-  payload = Buffer.alloc(0),
+  payload: Buffer = Buffer.alloc(0),
+  version: Version = VERSION,
 ): Buffer {
+  const lengths: typeof sizes = version === 4 ? durableSizes : sizes;
   if (
     id < 0n ||
     id > U64_MAX ||
     HEADER + payload.length > MAX_FRAME ||
-    (!(type in sizes) && type !== Type.Echo && type !== Type.EchoReply) ||
-    (sizes[type] !== undefined && sizes[type] !== payload.length)
+    (!(type in lengths) && type !== Type.Echo && type !== Type.EchoReply) ||
+    (lengths[type] !== undefined && lengths[type] !== payload.length)
   )
     throw new Error("invalid frame");
   const out = Buffer.alloc(HEADER + payload.length);
   out.writeUInt32BE(out.length, 0);
-  out[4] = VERSION;
+  out[4] = version;
   out[5] = type;
   out.writeBigUInt64BE(id, 8);
   payload.copy(out, HEADER);
@@ -127,6 +132,7 @@ export function submit(
 }
 
 export class Decoder {
+  constructor(private readonly version: Version = VERSION) {}
   private readonly buffer = Buffer.alloc(MAX_FRAME);
   private used = 0;
   private expected = HEADER;
@@ -147,11 +153,17 @@ export class Decoder {
             type = this.buffer[5] as Type;
           if (length < HEADER || length > MAX_FRAME)
             throw new Error("invalid frame length");
-          if (version !== VERSION || this.buffer.readUInt16BE(6) !== 0)
+          const lengths: typeof sizes =
+            this.version === 4 ? durableSizes : sizes;
+          if (version !== this.version || this.buffer.readUInt16BE(6) !== 0)
             throw new Error("invalid version or flags");
-          if (!(type in sizes) && type !== Type.Echo && type !== Type.EchoReply)
+          if (
+            !(type in lengths) &&
+            type !== Type.Echo &&
+            type !== Type.EchoReply
+          )
             throw new Error("unknown type");
-          if (sizes[type] !== undefined && sizes[type] !== length - HEADER)
+          if (lengths[type] !== undefined && lengths[type] !== length - HEADER)
             throw new Error("invalid payload length");
           this.expected = length;
           if (this.used !== this.expected) continue;
@@ -185,6 +197,11 @@ export function decode(f: Frame): Record<string, string | number> {
         type: "hello",
         requestId: id,
         session: p.readBigUInt64BE().toString(),
+      };
+    case Type.ReportAck:
+      return {
+        type: "report.receipt",
+        sequence: p.readBigUInt64BE().toString(),
       };
     case Type.OrderAck:
       return {
