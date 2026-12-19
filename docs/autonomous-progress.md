@@ -748,3 +748,86 @@ publication and security. Separately decide whether to accept the
 [handoff timing variation](measurements/handoff.md) and
 [restart measurements](measurements/live-restart.md). No safety,
 performance, merge or release approval is implied.
+
+## Final M7 review
+
+**2026-12-19 · READY FOR FINAL RELEASE AUTHORIZATION**
+
+Reviewer for both decisions was the Chronos project owner, by explicit
+instruction in “CHRONOS — M7 FINAL SAFETY AND PERFORMANCE REVIEW”.
+The sole reviewed revision is
+[910f065a0fff2e1fd60c14458e513d3da4b3f223](https://github.com/jumbomuffin101/chronos/commit/910f065a0fff2e1fd60c14458e513d3da4b3f223).
+This decision closes the prior technical REVIEW entries for this scope.
+The [release-readiness report](release-readiness.md) includes the demo,
+benchmarks, remaining limitations and links to the four hosted jobs.
+
+- **SAFETY APPROVED** for the documented local-only experimental simulator.
+  Storage, recovery, allocator identity, gateway publication and security
+  remain subject to the [gateway contract](durable-gateway.md) and
+  [restart trust requirements](restart-preflight.md).
+- **PERFORMANCE APPROVED** with the documented synchronization and restart
+  timing variation accepted. No latency guarantee.
+- Neither decision establishes production exchange safety, hardware
+  power-loss durability, malicious-storage resistance, authenticated
+  public networking or exactly-once network delivery.
+
+The remote candidate and clean Linux checkout matched the approved SHA.
+Local `9956534953bba72419253091250a3bcf463d5b76` only recorded the
+hosted results here. Neither that commit nor the final review documentation
+extends the approvals to another revision.
+
+### Acceptance evidence for the approved revision
+
+All eight [definition-of-done items](definition-of-done.md) passed in the
+stated scope. The links below identify the evidence for each item in order.
+The local logs live under ignored build directories. The
+[hosted run](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431)
+and [workflow](https://github.com/jumbomuffin101/chronos/blob/910f065a0fff2e1fd60c14458e513d3da4b3f223/.github/workflows/ci.yml)
+record the independent Ubuntu 24.04 checks. Local runs used WSL2 Linux,
+ext4, GCC 13.3, CMake 3.28.3, Python 3.12.3, Node 22.22.3 and npm 10.9.8.
+See [default commands](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/commands-default.log),
+[storage commands](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/commands-native.log), [web commands](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/commands-web.log)
+and [48 log checksums](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/SHA256SUMS).
+
+1. **Milestones and review.** M0 preservation PASS (12 originals and 75
+   review copies rechecked). M1 authority, M2 preflight, M3 resume, M4
+   durable gateway, M5 recovery, M6 hardening and M7 packaging PASS under
+   the decisions above. Verified [clean start](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/start.log),
+   [finish](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/finish.log) and [seven checkpoints](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/checkpoints.log).
+2. **Build matrix.** [Default](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/default-test.log) 276/276,
+   [focused Release](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/focused.log) 12/12 and
+   [Debug](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/debug-test.log), [Release](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/release-test.log) and
+   [ASan/UBSan](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/sanitizers-test.log) each 391/391. Hosted names
+   matched. No disabled required tests, skips or sanitizer diagnostics.
+3. **Determinism.** [Native results](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/debug-full.log) cover
+   MatchingDifferential, ParticipantEffects, SeededHistory, SemanticReplay
+   and split histories in PosixResume. See [reference comparisons](../tests/journal/test_semantic_replay.cpp).
+4. **Writer and handoff.** [Fault table](phase7c2a3b16c2-implementation-report.md),
+   [POSIX exit and failure cases](../tests/journal/test_posix_authority.cpp)
+   and [allocation tests](../tests/journal/test_binding_allocation.cpp)
+   cover unchanged prewrite retry, sticky uncertainty, confirmation before
+   installation and suppression of premature output. See [results](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/release-full.log).
+5. **Recovery integrity.** Preflight, StorageReopen, PosixResume,
+   OrderIdAllocator and [DurableGateway](../tests/gateway/test_durable.cpp)
+   passed. The [independent wire trace](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/release-client.log) reached
+   LSN 27, high-water 2 and one trade, matching both other presets.
+6. **Terminal.** [Checks](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/commands-web.log), [23 unit](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/web-test.log),
+   [five browser and launcher](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/web-test-e2e.log) and
+   [two v4 histories](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/web-test-recovery.log) passed. All eight stops
+   matched the [observations](recovery-demo/observations.csv).
+7. **Performance.** [Handoff methodology](measurements/handoff.md),
+   [1,080 sample audit](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/handoff.log) and [restart methodology](measurements/live-restart.md).
+   Repeated the same-binary control on this SHA. Its Release executable
+   [matched the historical digest](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/restart-control/environment.txt).
+   All [44 histories](../build/m7-910f065a0fff2e1fd60c14458e513d3da4b3f223/restart-control/results.txt) matched state and size.
+   The owner accepted the variation.
+8. **Reproducibility.** [Setup](release-candidate.md), [README](../README.md)
+   and [walkthrough](recovery-demo/README.md) cover the clean demo.
+   Fresh hosted runners checked out this SHA. Local validation reused
+   the fresh 6657026 dependencies after verifying only the M7 plan and
+   ledger differed. The inventory and seven-commit secret scan passed.
+
+No remaining technical acceptance blockers. The next decision is separate
+final Git and release authorization for the exact reviewed revision.
+This record stays local. No further push, merge, auto-merge, deployment
+or publication is authorized.
