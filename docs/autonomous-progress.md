@@ -605,3 +605,99 @@ review the manifest, obtain authorization for scoped local commits on a
 review branch and rerun the candidate procedure from a clean checkout.
 Hosted CI, named safety review, a decision on M6 timing variation and
 release approval remain open. No staging, commit, push, merge or release.
+
+## M7 local Git checkpoints · 2026-12-19
+
+The project owner authorized local branch creation, scoped staging and
+commits, clean-checkout tests, safe validation fixes and this ledger.
+No authorization for remote changes, merge, public access or release.
+Branch `codex/chronos-release-candidate` starts at unchanged main
+`ed7f5f85c523674c2fa73546852afe4c1bed6274`.
+
+| Checkpoint | Commit |
+| --- | --- |
+| POSIX authority, preflight, replay and isolated restart | `f50eba030f4d87444c2e83be8eb35d9b5818fb1b` |
+| Durable loopback gateway and wire checks | `429aed4331fa5cc0e5ee33cc264b849b011e9875` |
+| Terminal reconciliation and browser recovery | `62d2cff0056d96ad28b91b0f1da3d1b37c0b8d37` |
+| CI and performance evidence | `88ca24ba2b186d0c6225e3be96a1c88a8fba5714` |
+| Portfolio, demo and original review record | `c4078212231b8e5ce183730efc99fdd21ba71918` |
+| Development lockfile correction | `66570266ccf72eff6742a366d9034007199e46a6` |
+
+The first five commits reproduce all 36 modifications and 39 additions
+in build/m7-review-20261219. SHA256SUMS digest
+`9dbc35989f90ffadcb8b0deff5a95f123e5adf336c52411746c727cecd3fd1c4`.
+Compared the archive at c407821 against each raw copy with CRLF normalized
+for text and exact binary bytes. Split tests/CMakeLists.txt by suite.
+Verified the staged paths and whitespace per commit. The subsequent
+lockfile correction adds one path outside the original 75. This ledger
+and the plan are follow-up edits to previously recorded paths.
+
+### Validation and correction
+
+The c407821 local clone passed the native matrix, independent clients
+and terminal tests below. Its full npm audit exited 1 with one critical
+and seven moderate findings in the development dependency graph.
+The production-only audit passed. First reports are under
+[initial evidence](../build/m7-c4078212231b8e5ce183730efc99fdd21ba71918/verified.log)
+in audit-full.json and audit-production.json. A log checker initially
+matched “Skipped” in a passing event-log test name. After correcting
+the parser and a quoting error, counting explicit Passed rows confirmed
+the totals. No test or compiler settings changed.
+
+In a disposable copy of web/package*.json ran
+`npm update --package-lock-only --ignore-scripts --no-audit --no-fund cross-spawn @typescript-eslint/typescript-estree typescript-eslint`.
+Reviewed all 16 changed development entries, including cross-spawn
+7.1.2, typescript-eslint 8.76.0 and its nested minimatch 11.0.19.
+Verified integrity fields, registry URLs, engine requirements, unchanged
+package.json and unchanged production entries. Retained the original
+lockfile with checksum. ESLint 9.39.5 still emits a deprecation notice.
+
+### Clean candidate validation · 6657026
+
+The [reproduction steps](release-candidate.md) ran on a second fresh
+WSL2 Linux clone from a verified local Git bundle. HEAD was
+`66570266ccf72eff6742a366d9034007199e46a6` and the tree was
+`6a5db126d0962d3c1b2fc68121700ba13ddc5501` with 374 tracked files.
+No local source overlay. Used GCC 13.3, CMake 3.28.3, Python 3.12.3,
+Node 22.22.3 and npm 10.9.8. New build directories, freshly fetched
+GoogleTest, empty npm and Playwright cache paths, existing system browser
+libraries. Default used -j 2 and storage presets -j 4.
+
+Local logs under `build/m7-66570266ccf72eff6742a366d9034007199e46a6/`
+are excluded from Git. See [environment](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/start.log),
+[default commands](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/commands-default.log),
+[native commands](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/commands-native.log),
+[terminal commands](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/commands-web.log),
+[verified results](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/verified.log), [final Git status](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/finish.log)
+and [checksums](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/SHA256SUMS).
+
+| Gate | Evidence |
+| --- | --- |
+| Default Debug, storage off | [276/276](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/default-test.log) |
+| Focused Release PosixAuthority | [12/12](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/focused.log) |
+| Storage on | [Debug](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/debug-test.log), [Release](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/release-test.log), [ASan/UBSan](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/sanitizers-test.log) each 391/391 including 19 DurableGateway cases |
+| Independent gateway client | [Debug](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/debug-client.log), [Release](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/release-client.log), [sanitizers](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/sanitizers-client.log) matched at LSN 27, high-water 2 and one trade |
+| Development and production graph | [Full](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/full-audit.log) and [production](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/prod-audit.log) npm audits reported zero findings |
+| Terminal | Typecheck, lint, format, production build, [23 unit](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/web-test.log), [5 v3](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/web-test-e2e.log) and [v4 recovery](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/web-test-recovery.log) passed |
+| Measurements | [1,080 samples, 198 summaries and three report rows](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/handoff.log) verified |
+
+Storage discovery matched the previous names exactly. [Linkage](../build/m7-66570266ccf72eff6742a366d9034007199e46a6/sanitizer-libraries.log) confirmed both sanitizer runtimes. No disabled or
+skipped cases or sanitizer diagnostics. GCC warnings remain in the build
+logs, including the previously reviewed array bound, allocation overrides,
+aggregate initialization, sign conversion and an unbraced GoogleTest
+expectation in the FIFO test. Both independent browser histories matched
+[all eight inspections](recovery-demo/observations.csv) after three
+gateway restarts each. The adapter stayed alive. A lost committed reply
+did not cause another fill or ID allocation.
+
+**M7 local validation PASS, release REVIEW.** The subsequent record commit
+is documentation only. Hosted CI has not run on this branch. The next
+decision requires named safety review of storage, recovery, allocator
+identity, gateway publication and security, plus performance review of
+[handoff sync variation](measurements/handoff.md) and
+[live results](measurements/live-restart.md). No release approval.
+Keep service on trusted loopback. Preserve the independent anchor and
+observe the [bounded recovery contract](durable-gateway.md). No push,
+merge, deployment or public access. To revalidate, start with
+`git status --porcelain -uall` (expect empty), then follow the candidate
+commands above.
