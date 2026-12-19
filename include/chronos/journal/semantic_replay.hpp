@@ -36,6 +36,12 @@ struct Result {
 [[nodiscard]] Result verify(const std::filesystem::path &directory,
                             const canonical_transaction::Expected &expected);
 
+// The caller independently retains the latest checkpoint and allocator scope.
+// This read-only result confers no right to attach or resume.
+[[nodiscard]] Result preflight(const std::filesystem::path &directory,
+                               const canonical_transaction::Expected &expected,
+                               std::uint64_t allocator_scope);
+
 #ifdef CHRONOS_STORAGE_TEST_SEAM
 struct TimingForTest {
     std::uint64_t file_ns = 0, initial_ns = 0, decode_ns = 0, execution_ns = 0;

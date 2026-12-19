@@ -208,6 +208,56 @@ void verify_prefix(int fd, std::span<const std::uint8_t> expected) {
         position += size;
     }
 }
+
+struct AppendPlan {
+    std::vector<std::uint8_t> prepare;
+    std::vector<std::uint8_t> terminal;
+    std::vector<std::uint8_t> next_prefix;
+    Boundary next;
+    EncodedManifest manifest;
+};
+
+void validate_append_args(const Boundary &previous, std::span<const std::uint8_t> command,
+                          std::span<const std::uint8_t> outcome, const Digest &candidate_state) {
+    if (previous.lsn >= 128 || previous.generation == std::numeric_limits<std::uint64_t>::max() ||
+        command.size() > max_record_size - record_overhead - 36 ||
+        outcome.size() > max_record_size - record_overhead - 36 ||
+        std::all_of(candidate_state.begin(), candidate_state.end(), [](auto v) { return v == 0; }))
+        throw std::length_error("storage operation bounds");
+}
+
+AppendPlan prepare_append(const Identity &identity, const Boundary &previous,
+                          std::span<const std::uint8_t> prefix, std::uint64_t size_limit,
+                          std::span<const std::uint8_t> command,
+                          std::span<const std::uint8_t> outcome, const Digest &candidate_state,
+                          bool rejected) {
+    const auto lsn = previous.lsn + 1;
+    std::vector<std::uint8_t> prepare_payload;
+    prepare_payload.reserve(36 + command.size());
+    put32(prepare_payload, static_cast<std::uint32_t>(command.size()));
+    prepare_payload.insert(prepare_payload.end(), command.begin(), command.end());
+    prepare_payload.insert(prepare_payload.end(), candidate_state.begin(), candidate_state.end());
+    auto prepare = encode_record({RecordKind::Prepare, lsn, std::move(prepare_payload)});
+    const auto prepare_hash = sha256(prepare);
+    std::vector<std::uint8_t> terminal_payload;
+    terminal_payload.reserve(36 + outcome.size());
+    terminal_payload.insert(terminal_payload.end(), prepare_hash.begin(), prepare_hash.end());
+    put32(terminal_payload, static_cast<std::uint32_t>(outcome.size()));
+    terminal_payload.insert(terminal_payload.end(), outcome.begin(), outcome.end());
+    auto terminal = encode_record(
+        {rejected ? RecordKind::Reject : RecordKind::Commit, lsn, std::move(terminal_payload)});
+    if (prefix.size() > size_limit || prepare.size() + terminal.size() > size_limit - prefix.size())
+        throw std::length_error("journal capacity");
+    std::vector<std::uint8_t> next_prefix(prefix.begin(), prefix.end());
+    next_prefix.reserve(prefix.size() + prepare.size() + terminal.size());
+    next_prefix.insert(next_prefix.end(), prepare.begin(), prepare.end());
+    next_prefix.insert(next_prefix.end(), terminal.begin(), terminal.end());
+    const Boundary next{lsn, next_prefix.size(), previous.generation + 1, sha256(next_prefix)};
+    CHRONOS_TIME_BEGIN(manifest_encode_ns);
+    const auto manifest = encode_manifest({identity, next});
+    CHRONOS_TIME_END(manifest_encode_ns);
+    return {std::move(prepare), std::move(terminal), std::move(next_prefix), next, manifest};
+}
 } // namespace
 
 #ifdef CHRONOS_STORAGE_TEST_SEAM
@@ -238,6 +288,8 @@ struct Writer::Impl {
     std::uint64_t size_limit;
     const std::thread::id owner_thread = std::this_thread::get_id();
     State current = State::Uninitialized;
+    // TerminalPublished is visible while the append plan is still being destroyed.
+    bool append_active = false;
     Boundary committed{};
     std::optional<FailureInfo> last_failure;
     std::vector<std::uint8_t> prefix;
@@ -472,8 +524,38 @@ Writer::Writer(const std::filesystem::path &directory, const Identity &identity,
     : impl_(std::make_unique<Impl>(directory, identity, approval, size_limit)) {}
 Writer::~Writer() noexcept = default;
 State Writer::state() const noexcept { return impl_->current; }
+Identity Writer::identity() const noexcept { return impl_->identity; }
+std::vector<std::uint8_t> Writer::committed_copy() const {
+    if (impl_->owner_thread != std::this_thread::get_id() || impl_->append_active ||
+        (impl_->current != State::Ready && impl_->current != State::TerminalPublished))
+        throw std::logic_error("committed copy requires an idle owner");
+    return impl_->prefix;
+}
 Boundary Writer::boundary() const noexcept { return impl_->committed; }
 std::optional<FailureInfo> Writer::failure() const noexcept { return impl_->last_failure; }
+
+Boundary Writer::preview_append(std::span<const std::uint8_t> command,
+                                std::span<const std::uint8_t> outcome,
+                                const Digest &candidate_state, bool rejected) {
+    auto &s = *impl_;
+    if (s.owner_thread != std::this_thread::get_id())
+        throw std::logic_error("storage writer requires creating thread");
+    if (s.append_active || (s.current != State::Ready && s.current != State::TerminalPublished))
+        throw std::logic_error("storage writer is not ready");
+    validate_append_args(s.committed, command, outcome, candidate_state);
+    struct Guard {
+        Impl &state;
+        State previous;
+        ~Guard() noexcept {
+            if (state.current == State::Preparing)
+                state.current = previous;
+        }
+    } guard{s, s.current};
+    s.current = State::Preparing;
+    return prepare_append(s.identity, s.committed, s.prefix, s.size_limit, command, outcome,
+                          candidate_state, rejected)
+        .next;
+}
 
 Boundary Writer::append(std::span<const std::uint8_t> command,
                         std::span<const std::uint8_t> outcome, const Digest &candidate_state,
@@ -481,22 +563,19 @@ Boundary Writer::append(std::span<const std::uint8_t> command,
     auto &s = *impl_;
     if (s.owner_thread != std::this_thread::get_id())
         throw std::logic_error("storage writer requires creating thread");
-    if (s.current != State::Ready && s.current != State::TerminalPublished)
+    if (s.append_active || (s.current != State::Ready && s.current != State::TerminalPublished))
         throw std::logic_error("storage writer is not ready");
-    if (s.committed.lsn >= 128 ||
-        s.committed.generation == std::numeric_limits<std::uint64_t>::max() ||
-        command.size() > max_record_size - record_overhead - 36 ||
-        outcome.size() > max_record_size - record_overhead - 36 ||
-        std::all_of(candidate_state.begin(), candidate_state.end(), [](auto v) { return v == 0; }))
-        throw std::length_error("storage operation bounds");
+    validate_append_args(s.committed, command, outcome, candidate_state);
     struct PreparationGuard {
         Impl &state;
         State previous;
         ~PreparationGuard() noexcept {
             if (state.current == State::Preparing)
                 state.current = previous;
+            state.append_active = false;
         }
     } guard{s, s.current};
+    s.append_active = true;
     s.current = State::Preparing;
 #ifdef CHRONOS_STORAGE_TEST_SEAM
     if (preparation_hook) {
@@ -507,32 +586,8 @@ Boundary Writer::append(std::span<const std::uint8_t> command,
     }
 #endif
     CHRONOS_TIME_BEGIN(encode_ns);
-    const auto lsn = s.committed.lsn + 1;
-    std::vector<std::uint8_t> prepare_payload;
-    prepare_payload.reserve(36 + command.size());
-    put32(prepare_payload, static_cast<std::uint32_t>(command.size()));
-    prepare_payload.insert(prepare_payload.end(), command.begin(), command.end());
-    prepare_payload.insert(prepare_payload.end(), candidate_state.begin(), candidate_state.end());
-    const auto prepare = encode_record({RecordKind::Prepare, lsn, std::move(prepare_payload)});
-    const auto prepare_hash = sha256(prepare);
-    std::vector<std::uint8_t> terminal_payload;
-    terminal_payload.reserve(36 + outcome.size());
-    terminal_payload.insert(terminal_payload.end(), prepare_hash.begin(), prepare_hash.end());
-    put32(terminal_payload, static_cast<std::uint32_t>(outcome.size()));
-    terminal_payload.insert(terminal_payload.end(), outcome.begin(), outcome.end());
-    const auto terminal = encode_record(
-        {rejected ? RecordKind::Reject : RecordKind::Commit, lsn, std::move(terminal_payload)});
-    if (s.prefix.size() > s.size_limit ||
-        prepare.size() + terminal.size() > s.size_limit - s.prefix.size())
-        throw std::length_error("journal capacity");
-    auto next_prefix = s.prefix;
-    next_prefix.reserve(s.prefix.size() + prepare.size() + terminal.size());
-    next_prefix.insert(next_prefix.end(), prepare.begin(), prepare.end());
-    next_prefix.insert(next_prefix.end(), terminal.begin(), terminal.end());
-    const Boundary next{lsn, next_prefix.size(), s.committed.generation + 1, sha256(next_prefix)};
-    CHRONOS_TIME_BEGIN(manifest_encode_ns);
-    const auto manifest = encode_manifest({s.identity, next});
-    CHRONOS_TIME_END(manifest_encode_ns);
+    auto plan = prepare_append(s.identity, s.committed, s.prefix, s.size_limit, command, outcome,
+                               candidate_state, rejected);
     CHRONOS_TIME_END(encode_ns);
     try {
         s.check_paths(true);
@@ -545,9 +600,9 @@ Boundary Writer::append(std::span<const std::uint8_t> command,
         s.current = State::Appending;
         crash_at(CrashStage::BeforeAppend);
         CHRONOS_TIME_BEGIN(append_ns);
-        write_all(s.journal.get(), prepare, s.committed.offset, Point::PrepareWrite);
+        write_all(s.journal.get(), plan.prepare, s.committed.offset, Point::PrepareWrite);
         crash_at(CrashStage::AfterPrepare);
-        write_all(s.journal.get(), terminal, s.committed.offset + prepare.size(),
+        write_all(s.journal.get(), plan.terminal, s.committed.offset + plan.prepare.size(),
                   Point::TerminalWrite);
         crash_at(CrashStage::AfterTerminal);
         CHRONOS_TIME_END(append_ns);
@@ -556,9 +611,9 @@ Boundary Writer::append(std::span<const std::uint8_t> command,
         CHRONOS_TIME_END(journal_sync_ns);
         s.current = State::JournalSynced;
         crash_at(CrashStage::AfterJournalSync);
-        s.publish(manifest, false);
-        s.prefix.swap(next_prefix);
-        s.committed = next;
+        s.publish(plan.manifest, false);
+        s.prefix.swap(plan.next_prefix);
+        s.committed = plan.next;
         s.current = State::TerminalPublished;
         crash_at(CrashStage::AfterPublication);
     } catch (const std::system_error &error) {
@@ -570,6 +625,6 @@ Boundary Writer::append(std::span<const std::uint8_t> command,
         s.current = State::FailedStop;
         throw;
     }
-    return next;
+    return plan.next;
 }
 } // namespace chronos::journal::posix_storage

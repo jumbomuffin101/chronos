@@ -1,10 +1,10 @@
 # Prepared handoff implementation report
 
-The Phase 16c.1 handoff is a non-durable simulation, committed as `5511200d1c7a6cbc37c0cab872e6278b38ecbe7a`. It adds an owner-held prepared transaction in the actual restricted isolated recorder path and reuses the original CHRAUTH3 encoder. The new mode has a private candidate, canonical bytes, legacy record, exact original request, CHRTXN01 payload and a simulated prior-boundary binding before its in-memory decision. It performs no POSIX journal operation during authorization or installation.
+The non-durable Phase 16c.1 handoff was committed as `5511200d1c7a6cbc37c0cab872e6278b38ecbe7a`; the cleanup-reentrancy guards were committed in `ed7f5f8`. At that committed boundary, it added an owner-held prepared transaction in the actual restricted isolated recorder path and reused the original CHRAUTH3 encoder. The mode has a private candidate, canonical bytes, legacy record, exact original request, CHRTXN01 payload and a simulated prior-boundary binding before its in-memory decision. It performs no POSIX journal operation during simulated authorization or installation.
 
 Tests compare the pre-install payload with independently encoded installed evidence and the original gated recorder across the twelve-operation multi-counterparty fixture, checking every result and canonical state. The test archives installed bytes only afterward and verifies them with the existing isolated semantic verifier. Tests cover reentrant calls during preparation, simulated refusal, unavailable, ambiguous, invalid, wrong-owner and replayed decisions, sticky fail-stop, and allocation failures during preparation. These simulated faults are not POSIX writer failures or process-exit tests of durable authorization.
 
-The simulated terminal is owner-held and derived in memory; it is not a filesystem terminal or an authenticated expectation. The wrapper cannot resume an existing journal. Real writer integration, per-syscall ambiguity testing, independently trusted anchors, crash recovery, and global-ID reconciliation are not implemented. A future authority must also address actual journal-byte offsets and journal prefix continuity; the simulated boundary is not a substitute.
+The simulated terminal is owner-held and derived in memory; it is not a filesystem terminal or an authenticated expectation. At the Phase 16c.1 commit boundary, real writer integration, per-syscall ambiguity testing, independently trusted anchors, crash recovery, and global-ID reconciliation were not implemented. The working tree subsequently acquired separate, uncommitted Phase 16c.2 POSIX changes; their presence must not be confused with the simulated handoff or treated as part of the Phase 16c.1 commit.
 
 ## Validation
 
@@ -40,6 +40,38 @@ The simulated decision now carries fixed-size facts derived from the actual owne
 
 Pre-stage injection deliberately simulates an exception at a named boundary; it is not described as proof that every allocation within that stage was exercised. The existing successive allocation sweep complements it. The simulated decision is generated inside the owner and has no external reusable decision interface. These tests do not validate storage authorization.
 
+## Resumed cleanup-reentrancy audit
+
+M1 found a separate input lifetime issue. During candidate cloning an allocation
+callback could change the caller's Open participant from 1 to 2. Both isolated
+entry points now copy the fixed-size operation before validation and cloning.
+`SnapshotsCallerBeforeClone` compares direct, gated and prepared evidence and
+canonical state against an unmodified reference. This assumes owner-thread use.
+
+The resumed audit found that the state enum alone did not cover the entire call lifetime. On refusal or after successful publication, the enum could become `Refused` or `Installed` before temporary candidates and records were destroyed. A deallocation callback could then reenter the same owner before the outer call returned. The original `RestrictedReplay` direct path could likewise be reentered while preparing a candidate because its authorization state is not set to Preparing in direct mode. Nested work could mutate the authoritative owner during an outer operation.
+
+Commit `ed7f5f8` added a separate call-lifetime guard to both `PreparedHandoff::apply` and `RestrictedReplay::apply`. Each guard is set before candidate preparation and is cleared only after later transaction temporaries have been destroyed. It rejects same-owner reentry during preparation, refusal cleanup and successful-publication cleanup without changing the durable/storage protocol. Regression tests arm deallocation hooks during refusal and successful publication, check that nested work is rejected, and verify the expected state, sequence and prefixes. A direct-mode allocation/deallocation hook exercises the earlier preparation window. The global-allocation hooks are test-only; arbitrary external allocator behavior remains outside the proof.
+
+The 21 decision fault cases remain a loop within one test, not 21 separately registered CTest tests. They individually change the simulated decision field, check that no second record or state is published, and require sticky fail-stop. Preparation-stage fault tests and the global allocation sweep verify unchanged canonical state and prefixes; the 128-operation test checks every payload against the existing gated recorder. These are in-memory handoff guarantees and do not validate the separate POSIX integration.
+
+The final settled-source rerun passed Release **356/356** (11.87 s), ASan/UBSan **356/356** (51.93 s), and Debug **356/356** (22.40 s). These historical counts cover the earlier mixed checkout, including the later uncommitted POSIX files already present when the audit resumed; they are not a new POSIX engineering audit. The earlier 341/341 results refer to the committed 16c.1 snapshot. Formatting, Git whitespace and byte-for-byte Windows/WSL source comparisons passed. No files were staged or committed by this resumed audit.
+
+### Resumed in-memory stage measurement
+
+The instrumented Release probe ran without a POSIX directory argument, so no POSIX authority was created. It used GCC 13.3, WSL2 Linux 6.6.87.2, one warmup and 30 samples. Times are sums over each history, not per-command latency. The scalar allocation counter omits aligned/external allocations; timer calls perturb execution. Setup and verification are outside measured calls.
+
+| Profile | Operations | Direct p50 ms | Gated p50 ms | Prepared p50 ms (min–max) | Prepared mean allocations / requested bytes |
+| --- | ---: | ---: | ---: | --- | --- |
+| Constant | 12 | 0.0179 | 0.2103 | 0.7955 (0.7393–1.0012) | 276 / 82,260 |
+| Trading | 12 | 0.0874 | 0.7302 | 2.6490 (2.5640–3.1069) | 685 / 332,604 |
+| Growing book | 32 | 0.7881 | 5.8550 | 20.9304 (19.9214–26.8096) | 4,487 / 2,806,450 |
+
+For the 12-operation trading history, the p50 stage sums were clone 0.0046 ms, execution 0.0090 ms, continuation capture 0.0103 ms, legacy encoding 0.0175 ms, canonical encoding 0.0274 ms, record holder 0.0012 ms, request and digest 0.3214 ms, binding 2.1441 ms, decision 0.0020 ms and installation 0.0005 ms. Envelope construction was 0.9498 ms nested inside binding; independent stage medians should not be added. The binding stage includes complete envelope construction, validation and hashing, and remains the dominant measured in-memory component in this run. These WSL figures do not establish production or POSIX storage latency.
+
+The call-lifetime fixes were isolated from the separately scoped 16c.2 changes and committed in `ed7f5f85c523674c2fa73546852afe4c1bed6274`. The remaining mixed working tree must not be committed wholesale as a 16c.1-only change.
+
+The independently exported staged tree was checked against all 335 staged Git blobs and its extracted WSL source was checked byte-for-byte against that archive. With the storage experiment enabled, its complete suites passed Debug 343/343 (16.81 s), Release 343/343 (8.82 s), and ASan/UBSan 343/343 (42.62 s); changed C++ files passed clang-format and the staged patch passed Git whitespace checks. These results are distinct from the 16c.2 mixed-tree tests. The commit tree is `e1dfa1a6a23b11e66c66a38a37705322db97c310`.
+
 Final audit suites passed Debug 341/341 (15.59 s), Release 341/341 (9.91 s), and ASan/UBSan 341/341 (45.40 s). The 128-operation capacity test compares every payload and state against the existing gated recorder and checks the next operation leaves state unchanged.
 
 ## Instrumented stage profile
@@ -53,7 +85,3 @@ The opt-in `chronos_prepared_handoff_probe_instrumented` uses test-library-only 
 | Growing book | 32 | 0.9208 | 7.2326 | 26.1749 (24.7414–36.1795) | 4,487 / 2,806,450 |
 
 For the trading history, stage p50 values were clone 0.0070 ms, execution 0.0149 ms, continuation capture 0.0144 ms, legacy encoding 0.0239 ms, canonical encoding 0.0379 ms, record-holder creation 0.0018 ms, CHRAUTH3 and request digest 0.4245 ms, complete binding 2.8400 ms, decision 0.0036 ms and installation 0.0008 ms. Envelope construction within binding was 1.2656 ms and must not be added again. The binding path performs full-envelope encoding and validation, a further decode and several hashes of growing evidence; the measured binding stage dominates this run and explains most of the observed difference from the existing gate. This is a test-instrumented observation, not an isolated cost for each hash or a POSIX latency claim. The fixed profiles do not exhaust latency distributions or production workloads.
-
-## Cleanup-reentrancy follow-up
-
-The state enum alone did not cover the entire call lifetime: refusal or successful publication could make reentry appear permissible while transaction temporaries were still being destroyed. The direct recorder also lacked a call-lifetime guard during candidate preparation. Separate owner-held call guards now remain active until the candidate and record temporaries have been destroyed. Regression tests exercise refusal, successful publication, failed cleanup and direct-mode preparation and check that nested mutation is rejected while state and prefixes remain correct. These are in-memory guarantees; they do not implement storage authorization.

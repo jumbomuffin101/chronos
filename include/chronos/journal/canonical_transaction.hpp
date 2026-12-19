@@ -19,6 +19,7 @@ struct View {
     std::span<const std::uint8_t> legacy;
     std::span<const std::uint8_t> canonical;
     std::span<const std::uint8_t> request;
+    exchange::RestrictedReplay::Operation operation{};
 };
 struct Decoded {
     DecodeStatus status = DecodeStatus::Invalid;
@@ -57,21 +58,29 @@ enum class FileStatus {
     Unsupported,
     IdentityMismatch,
     TerminalMismatch,
-    InvalidTransaction
+    InvalidTransaction,
+    Ambiguous
 };
+enum class FilePolicy { ArchivePrefix, CleanSnapshot, Reconstruct };
 class FileResult {
   public:
     FileStatus status = FileStatus::IoError;
     int error_number = 0;
     [[nodiscard]] std::span<const Bytes> transactions() const noexcept { return transactions_; }
+    // Reconstruct only. Each entry describes the actual prefix before its PREPARE.
+    [[nodiscard]] std::span<const posix_storage::Boundary> prior_boundaries() const noexcept {
+        return prior_;
+    }
 
   private:
-    friend FileResult verify_files(const std::filesystem::path &, const Expected &);
+    friend FileResult verify_files(const std::filesystem::path &, const Expected &, FilePolicy);
     std::vector<Bytes> transactions_;
+    std::vector<posix_storage::Boundary> prior_;
 };
 // Shared advisory lock remains held until verification and copying complete.
 [[nodiscard]] FileResult verify_files(const std::filesystem::path &directory,
-                                      const Expected &expected);
+                                      const Expected &expected,
+                                      FilePolicy policy = FilePolicy::ArchivePrefix);
 #ifdef CHRONOS_STORAGE_TEST_SEAM
 enum class SnapshotReadFault { Error, InterruptOnce, ShortOnce };
 void set_snapshot_read_fault_for_test(std::uint64_t offset, SnapshotReadFault fault,

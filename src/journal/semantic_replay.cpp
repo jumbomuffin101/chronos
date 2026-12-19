@@ -35,12 +35,6 @@ Digest configuration(std::uint64_t capacity) noexcept {
             bytes[i * 8 + j] = static_cast<std::uint8_t>(words[i] >> (56 - 8 * j));
     return sha256(bytes);
 }
-std::uint64_t word(std::span<const std::uint8_t> bytes, std::size_t offset) noexcept {
-    std::uint64_t value = 0;
-    for (std::size_t i = 0; i < 8; ++i)
-        value = (value << 8) | bytes[offset + i];
-    return value;
-}
 } // namespace
 
 #ifdef CHRONOS_STORAGE_TEST_SEAM
@@ -48,8 +42,9 @@ void enable_timing_for_test(bool enabled) noexcept { timing_enabled = enabled; }
 TimingForTest timing_for_test() noexcept { return timing; }
 #endif
 
-Result verify(const std::filesystem::path &directory,
-              const canonical_transaction::Expected &expected) {
+static Result verify_snapshot(const std::filesystem::path &directory,
+                              const canonical_transaction::Expected &expected,
+                              canonical_transaction::FilePolicy policy) {
     Result result;
     try {
 #ifdef CHRONOS_STORAGE_TEST_SEAM
@@ -57,7 +52,7 @@ Result verify(const std::filesystem::path &directory,
 #endif
         auto files = [&] {
             PROFILE_START();
-            auto value = canonical_transaction::verify_files(directory, expected);
+            auto value = canonical_transaction::verify_files(directory, expected, policy);
             PROFILE_END(file_ns);
             return value;
         }();
@@ -108,16 +103,9 @@ Result verify(const std::filesystem::path &directory,
                 result.status = Status::InvalidTransaction;
                 return result;
             }
-            Replay::Operation operation{static_cast<Replay::Kind>(decoded.value.kind), {}};
-            for (std::size_t i = 0; i < operation.args.size(); ++i)
-                operation.args[i] = word(decoded.value.legacy, 32 + i * 8);
-            if (!Replay::valid_operation(operation)) {
-                result.status = Status::InvalidTransaction;
-                return result;
-            }
             const auto actual = [&] {
                 PROFILE_START();
-                const auto value = replay->apply(operation);
+                const auto value = replay->apply(decoded.value.operation);
                 PROFILE_END(execution_ns);
                 return value;
             }();
@@ -182,5 +170,25 @@ Result verify(const std::filesystem::path &directory,
         result.status = Status::ReplayFailure;
     }
     return result;
+}
+
+Result verify(const std::filesystem::path &directory,
+              const canonical_transaction::Expected &expected) {
+    return verify_snapshot(directory, expected, canonical_transaction::FilePolicy::ArchivePrefix);
+}
+
+Result preflight(const std::filesystem::path &directory,
+                 const canonical_transaction::Expected &expected, std::uint64_t allocator_scope) {
+    if (allocator_scope != 1 || !expected.gated || expected.first_sequence != 1 ||
+        expected.previous_recorder_prefix != Digest{} ||
+        expected.identity.configuration != configuration(Replay::max_operations) ||
+        expected.transaction_count != expected.terminal.lsn ||
+        expected.transaction_count > Replay::max_operations ||
+        (expected.transaction_count == 0) != (expected.final_recorder_prefix == Digest{})) {
+        Result result;
+        result.status = Status::UnsupportedProfile;
+        return result;
+    }
+    return verify_snapshot(directory, expected, canonical_transaction::FilePolicy::CleanSnapshot);
 }
 } // namespace chronos::journal::semantic_replay
