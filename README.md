@@ -1,12 +1,23 @@
 # Chronos
 
-The Phase 7C.2A journal remains unimplemented; the transaction ownership
-prerequisites and current limitations are described in
-[the journal design review](docs/phase7c2a-journal-design.md).
+Chronos is a C++20 **simulated exchange** with a local trading terminal.
+It matches limit and market orders, checks account risk and publishes
+private execution reports and public best-book updates. It handles no
+real financial transactions.
 
-Chronos is a C++20 electronic exchange and trading **simulator**. It does not execute real financial transactions. Its loopback-only development gateway routes simulated limit and market orders to the in-memory matching engine, applies local account risk controls, returns private execution reports and publishes public best-book and trade data.
+[Watch a restart](docs/recovery-demo/recovery.webm) ·
+[Run the recovery demo](docs/recovery-demo/README.md) ·
+[Candidate notes and setup](docs/release-candidate.md)
 
-The planned system separates a deterministic matching core and limit order book from TCP order entry, market-data publishing, risk checks, event logging and replay. Python clients and a React/Next.js dashboard will interact with the eventual gateway. See [architecture](docs/architecture.md) and [supported orders](docs/supported-orders.md).
+![Chronos terminal after reconnecting to a partially filled order](docs/recovery-demo/recovered.png)
+
+The default v3 service runs in memory. The experimental Linux build adds
+[isolated preflight and restart](docs/restart-preflight.md) and a separate
+[v4 gateway and recovery runbook](docs/durable-gateway.md).
+Review the [failure matrix](docs/phase7c2a3b16c2-implementation-report.md)
+and [restart measurements](docs/measurements/live-restart.md).
+
+The Next.js dashboard connects through a Node adapter. Each browser connection gets separate TCP sessions for private orders and public market data. The matching core processes commands on the gateway owner thread. See [architecture](docs/architecture.md) and [supported orders](docs/supported-orders.md).
 
 ## Status and roadmap
 
@@ -14,8 +25,8 @@ The planned system separates a deterministic matching core and limit order book 
 2. **Complete:** in-memory resting limit order book.
 3. **Complete:** deterministic matching and in-memory execution reports.
 4. **Complete:** benchmark baseline and initial transaction optimization; further profiling remains planned.
-5. **Complete:** loopback order routing, basic in-memory account risk and public market data; durable recovery and production identity remain planned.
-6. **Foundation:** local Next.js terminal and Node adapter using separate private and public protocol-v3 sessions; see [Phase 6A design](docs/phase6a-adapter-design.md) and [implementation report](docs/phase6a-implementation-report.md).
+5. **Complete** — loopback order routing, in-memory account risk and public market data. Durable recovery is experimental.
+6. **Terminal** — Next.js and Node use separate order and market sessions. The [v3 adapter](docs/phase6a-adapter-design.md) is the default. The experimental v4 profile supports gateway restart with a surviving adapter.
 
 The stack is C++20, CMake 3.20+, GoogleTest, optional Google Benchmark, and GitHub Actions. Linux with GCC or Clang is the target; Windows development uses WSL2 Ubuntu. See the [matching design](docs/phase3-matching-design.md) for API and limitations.
 
@@ -54,10 +65,13 @@ On Linux/WSL, run `./build/debug/chronos_gateway 8088` in one terminal and `./bu
 For an optimized build use `cmake --preset release` and `cmake --build --preset release`. For AddressSanitizer and UndefinedBehaviorSanitizer use `cmake --preset sanitizers`, `cmake --build --preset sanitizers`, and `ctest --preset sanitizers` on a supported Linux GCC/Clang toolchain. See [development](docs/development.md) for formatting and dependency details.
 
 The experimental `chronos_journal_inspect JOURNAL MANIFEST` checks a bounded
-provisional record envelope only. There is no durable journal writer or durable
-gateway mode; see the [inspection design](docs/phase7c2a3b-journal-design.md).
+provisional record envelope only. See the [inspection design](docs/phase7c2a3b-journal-design.md).
+For CHSTOR01 journals, use `chronos_storage_inspect` with the
+[external checkpoint procedure](docs/restart-preflight.md).
+See [isolated handoff measurements and raw samples](docs/measurements/handoff.md)
+for the cost of each execution mode.
 
-### Local dashboard
+### Local dashboard (volatile v3)
 
 With Node.js 22 LTS, the Debug gateway built, and `npm ci` run in `web`, start all three local services with:
 
@@ -87,7 +101,7 @@ include/chronos/core/ Foundation data models
 include/chronos/orderbook/ and src/orderbook/  Resting order book
 include/chronos/matching/ and src/matching/    Matching engine
 tests/core/           GoogleTest tests
-benchmarks/           Future benchmark guidance
+benchmarks/           Replay, storage, allocation and gateway probes
 web/                  Local Node adapter and Next.js terminal
 docs/                 Architecture, development, and decisions
 scripts/              Developer utilities
