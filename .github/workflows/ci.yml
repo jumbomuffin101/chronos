@@ -9,9 +9,87 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake git
+      - name: Verify published handoff measurements
+        run: python3 scripts/check_handoff_measurements.py
       - name: Configure
         run: cmake --preset debug
       - name: Build
         run: cmake --build --preset debug --parallel
       - name: Test
-        run: ctest --preset debug
+        run: ctest --preset debug --no-tests=error
+  storage:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [debug, release, sanitizers]
+    env:
+      PRESET: ${{ matrix.preset }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake git
+      - name: Configure storage
+        run: cmake --preset "$PRESET" -DCHRONOS_ENABLE_STORAGE_EXPERIMENT=ON
+      - name: Build
+        run: cmake --build --preset "$PRESET" -j 4
+      - name: Check test discovery
+        run: |
+          ctest --preset "$PRESET" --show-only=json-v1 > discovery.json
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          with open("discovery.json") as source:
+              tests = json.load(source)["tests"]
+          counts = Counter(test["name"].split(".")[0] for test in tests)
+          print(len(tests), counts)
+          for suite in ("PosixAuthority", "Preflight", "PreparedHandoffAllocation",
+                        "StorageContinuation", "SemanticReplay", "StorageReopen",
+                        "SeededHistory", "MalformedCorpus", "PosixResume", "DurableGateway"):
+              if not counts[suite]:
+                  raise SystemExit(f"Missing suite {suite}")
+          for test in tests:
+              if any(prop["name"] == "DISABLED" and prop["value"] for prop in test["properties"]):
+                  raise SystemExit(f"Disabled test {test['name']}")
+          PY
+      - name: Run full suite
+        run: ctest --preset "$PRESET" --no-tests=error
+      - name: Verify durable loopback trace against stored requests and replay
+        run: python3 scripts/check_durable_gateway.py "build/$PRESET/chronos_gateway"
+      - name: Check sanitizer diagnostics
+        if: matrix.preset == 'sanitizers'
+        run: |
+          log="build/$PRESET/Testing/Temporary/LastTest.log"
+          test -s "$log"
+          if grep -E 'AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:' "$log"; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - uses: actions/setup-node@v4
+        if: matrix.preset == 'debug'
+        with:
+          node-version: '22.22.3'
+      - name: Validate terminal and two recovery runs
+        if: matrix.preset == 'debug'
+        working-directory: web
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run typecheck
+          npm run lint
+          npm run format:check
+          npm test
+          npm run build
+          npm run test:e2e
+          npm run test:recovery
+      - name: Retain discovery and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-${{ matrix.preset }}
+          path: |
+            discovery.json
+            build/${{ matrix.preset }}/Testing/Temporary/*.log
