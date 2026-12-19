@@ -701,3 +701,50 @@ observe the [bounded recovery contract](durable-gateway.md). No push,
 merge, deployment or public access. To revalidate, start with
 `git status --porcelain -uall` (expect empty), then follow the candidate
 commands above.
+
+## M7 hosted CI PASS · 2026-12-19 · release REVIEW
+
+The owner authorized a non-force candidate push and hosted validation.
+[Push run 50551959431](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431) completed successfully on
+`codex/chronos-release-candidate` at
+`910f065a0fff2e1fd60c14458e513d3da4b3f223`.
+Each hosted checkout log contains that SHA. Main remained at
+`ed7f5f85c523674c2fa73546852afe4c1bed6274`. The outgoing review
+matched all 76 paths against the 75-file inventory plus the lockfile.
+Gitleaks found no leaks across seven commits. Backups, secrets, journals,
+trust files and local build outputs stayed out of the push.
+
+| Ubuntu 24.04 job | Hosted results |
+| --- | --- |
+| [Default Debug](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431/job/155982835412) | 276/276 CTest cases. Verified 1,080 measurement samples, 198 summaries and three report rows. |
+| [Storage Debug](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431/job/155982835207) | 391/391, independent gateway client and full web workflow passed. |
+| [Storage Release](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431/job/155982835407) | 391/391 and independent gateway client passed. |
+| [Storage sanitizers](https://github.com/jumbomuffin101/chronos/actions/runs/50551959431/job/155982835449) | 391/391, independent gateway client and ASan/UBSan diagnostic scan passed. |
+
+Read the job logs and step conclusions for the [committed workflow](https://github.com/jumbomuffin101/chronos/blob/910f065a0fff2e1fd60c14458e513d3da4b3f223/.github/workflows/ci.yml).
+All native pass lists matched the corresponding local discovery by name.
+Each storage job checked discovery and disabled cases, including 12
+PosixAuthority, 19 DurableGateway, seven PosixResume, eight StorageContinuation,
+six OrderIdAllocator and four Protocol cases. All three wire checks ended
+at LSN 27 with high-water 2 and one trade. Discovery and CTest artifacts
+were retained as storage-debug, storage-release and storage-sanitizers.
+
+Storage Debug used Node 22.22.3, npm ci and Chromium. Typecheck, ESLint,
+Prettier, 23 unit cases, production build, five browser/launcher cases and
+one recovery case with two independent epochs passed. All eight hosted
+inspections matched [the recorded observations](recovery-demo/observations.csv)
+for LSN, high-water, trades and digest. No test skips or CI failures.
+No fixes or reruns were required.
+
+Only the sanitizer preset runs the diagnostic scan. Release and sanitizers
+skip Node setup and terminal validation. The default job has no storage or
+web steps. CI checks published measurements without timing new performance
+runs. Standalone npm audits and native static analysis are outside this
+workflow. Action runtime and ESLint deprecation warnings remain.
+
+This evidence entry stays local so the remote tip remains the tested SHA.
+Next, review safety for durability, recovery, allocator identity, gateway
+publication and security. Separately decide whether to accept the
+[handoff timing variation](measurements/handoff.md) and
+[restart measurements](measurements/live-restart.md). No safety,
+performance, merge or release approval is implied.
