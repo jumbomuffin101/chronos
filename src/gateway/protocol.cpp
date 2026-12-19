@@ -14,8 +14,10 @@ void put32(std::uint8_t *p, std::uint32_t v) {
     p[2] = static_cast<std::uint8_t>(v >> 8);
     p[3] = static_cast<std::uint8_t>(v);
 }
-bool known(MessageType type) {
+bool known(MessageType type, WireMode mode) {
     switch (type) {
+    case MessageType::ReportAck:
+        return mode == WireMode::Durable;
     case MessageType::Hello:
     case MessageType::HelloAck:
     case MessageType::Health:
@@ -35,13 +37,15 @@ bool known(MessageType type) {
     }
     return false;
 }
-bool valid_size(MessageType type, std::size_t size) {
+bool valid_size(MessageType type, std::size_t size, WireMode mode) {
     switch (type) {
     case MessageType::Hello:
+        return size == (mode == WireMode::Durable ? 56U : 0U);
     case MessageType::Health:
     case MessageType::HealthAck:
         return size == 0;
     case MessageType::HelloAck:
+    case MessageType::ReportAck:
     case MessageType::CancelOrder:
         return size == 8;
     case MessageType::Error:
@@ -77,13 +81,13 @@ std::uint64_t read_u64(std::span<const std::uint8_t, 8> in) noexcept {
         value = (value << 8) | byte;
     return value;
 }
-bool encode_frame(const Frame &frame, std::vector<std::uint8_t> &output) {
-    if (frame.payload_size > frame.payload.size() || !known(frame.type) ||
-        !valid_size(frame.type, frame.payload_size))
+bool encode_frame(const Frame &frame, std::vector<std::uint8_t> &output, WireMode mode) {
+    if (frame.payload_size > frame.payload.size() || !known(frame.type, mode) ||
+        !valid_size(frame.type, frame.payload_size, mode))
         return false;
     output.resize(header_size + frame.payload_size);
     put32(output.data(), static_cast<std::uint32_t>(output.size()));
-    output[4] = protocol_version;
+    output[4] = static_cast<std::uint8_t>(mode);
     output[5] = static_cast<std::uint8_t>(frame.type);
     output[6] = 0;
     output[7] = 0;
@@ -107,14 +111,14 @@ ProtocolError FrameDecoder::feed(std::span<const std::uint8_t> input, const Hand
                 return error_ = ProtocolError::InvalidLength;
             if (length > max_frame_size)
                 return error_ = ProtocolError::Oversized;
-            if (buffer_[4] != protocol_version)
+            if (buffer_[4] != static_cast<std::uint8_t>(mode_))
                 return error_ = ProtocolError::UnsupportedVersion;
             const auto type = static_cast<MessageType>(buffer_[5]);
-            if (!known(type))
+            if (!known(type, mode_))
                 return error_ = ProtocolError::UnknownType;
             if (buffer_[6] != 0 || buffer_[7] != 0)
                 return error_ = ProtocolError::InvalidFlags;
-            if (!valid_size(type, length - header_size))
+            if (!valid_size(type, length - header_size, mode_))
                 return error_ = ProtocolError::InvalidPayload;
             expected_ = length;
             if (used_ != expected_)

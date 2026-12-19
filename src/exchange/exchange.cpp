@@ -184,6 +184,30 @@ std::unique_ptr<Exchange> Exchange::isolated(std::size_t sessions, std::size_t o
                                                   requests, initial_feed_sequence, last_id));
 }
 Exchange::~Exchange() = default;
+
+// The durable event loop holds the sole process registration throughout
+// staging, publication and disposal. No other allocator client can run.
+std::uint64_t Exchange::durable_high_water() const noexcept {
+    return allocator_->last_;
+}
+
+std::unique_ptr<Exchange> Exchange::stage_durable() const {
+    if (!exclusive_ || isolated_ || state_->public_capture)
+        throw std::logic_error("durable staging requires exclusive ownership");
+    auto candidate = isolated(max_sessions_, max_orders_, max_reports_, max_requests_,
+                              state_->initial_feed_sequence, durable_high_water());
+    candidate->state_ = state_->clone();
+    return candidate;
+}
+
+void Exchange::install_durable(Exchange &candidate) noexcept {
+    state_.swap(candidate.state_);
+    allocator_->last_ = candidate.private_allocator_.private_last();
+}
+
+void Exchange::clear_subscriptions(std::uint64_t session) {
+    state_->sessions.at(session).subscriptions.clear();
+}
 std::unique_ptr<Exchange> Exchange::clone_restricted_isolated() const {
     if (!isolated_ || state_->public_capture)
         throw std::logic_error("restricted clone requires uncaptured isolated exchange");

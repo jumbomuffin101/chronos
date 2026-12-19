@@ -13,6 +13,9 @@
 #include <span>
 #include <vector>
 
+namespace chronos::gateway {
+class DurableEngine;
+}
 namespace chronos::exchange {
 class LiveExchangeOwner;
 class RestrictedReplay;
@@ -272,6 +275,11 @@ class Exchange {
   private:
     friend class LiveExchangeOwner;
     friend class RestrictedReplay;
+    friend class gateway::DurableEngine;
+    [[nodiscard]] std::uint64_t durable_high_water() const noexcept;
+    [[nodiscard]] std::unique_ptr<Exchange> stage_durable() const;
+    void install_durable(Exchange &candidate) noexcept;
+    void clear_subscriptions(std::uint64_t session);
 #ifdef CHRONOS_TEST_ID_SEAM
     friend class AuthorizationTestHarness;
 #endif
