@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { tsImport } from "tsx/esm/api";
 import AxeBuilder from "@axe-core/playwright";
 
 const root = path.resolve(process.env.CHRONOS_PROJECT_ROOT ?? "..");
@@ -105,6 +106,73 @@ test(
     });
     const seller = await a.newPage(),
       buyer = await b.newPage();
+    const errors = [];
+    seller.on("pageerror", (err) => errors.push(err.message));
+    seller.on("console", (m) => {
+      if (m.type() === "error" && !m.text().includes("WebSocket connection"))
+        errors.push(m.text().slice(0, 500));
+    });
+    // Only research data uses a deterministic fixture. /ws still serves the C++ sessions.
+    let stream;
+    const at = "2025-01-02T20:59:32Z";
+    const { createAdapter } = await tsImport(
+      "../adapter/server.ts",
+      import.meta.url,
+    );
+    const fixture = createAdapter(
+      gateway,
+      `http://127.0.0.1:${web}`,
+      undefined,
+      {
+        watch(ticker, send) {
+          stream = send;
+          const base = ticker === "NVDA" ? 120 : 210;
+          const prices = Array.from(
+            { length: 391 },
+            (_, i) =>
+              Math.round(
+                100 *
+                  (base +
+                    i / 62 +
+                    Math.sin(i / 17) +
+                    0.67 * Math.sin(i / 6) +
+                    0.21 * Math.sin(i * 41)),
+              ) / 100,
+          );
+          const bars = prices.slice(1).map((close, i) => ({
+            time: Date.parse("2025-01-02T14:30:00Z") / 1000 + 60 * i,
+            open: prices[i],
+            close,
+            high: Math.max(close, prices[i]) + 0.15,
+            low: Math.min(close, prices[i]) - 0.15,
+            volume:
+              100 + ((i * 127) % 683) + Math.round(660 * Math.cos(i / 21) ** 8),
+          }));
+          send({
+            fixture: true,
+            status: "offline",
+            history: "ready",
+            bars,
+            previous: base,
+            trade: { at, price: base + 5, size: 25 },
+            quote: { at, bid: base + 5.49, ask: base + 5.51 },
+          });
+          return () => {};
+        },
+      },
+    );
+    fixture.server.listen(0, "127.0.0.1");
+    await once(fixture.server, "listening");
+    t.after(() => fixture.close());
+    await seller.addInitScript((port) => {
+      window.WebSocket = class extends WebSocket {
+        constructor(url, protocols) {
+          if (String(url).endsWith("/market"))
+            url = "ws://127.0.0.1:" + port + "/market";
+          super(url, protocols);
+        }
+      };
+    }, fixture.server.address().port);
     const health = await fetch(`http://127.0.0.1:${adapter}/health`);
     assert.equal(health.status, 200);
     assert.equal((await health.json()).gatewayTcp, true);
@@ -153,6 +221,30 @@ test(
     assert.doesNotMatch(await buyer.locator("tbody").innerText(), /SELL/);
     const screenshots = process.env.CHRONOS_SCREENSHOTS;
     if (screenshots) await mkdir(screenshots, { recursive: true });
+    await waitText(buyer.locator(".stocks"), "Market data not connected");
+    if (screenshots)
+      await buyer.screenshot({
+        path: path.join(screenshots, "simulation.png"),
+        fullPage: true,
+      });
+    await seller.getByLabel("Search ticker").fill("nvd");
+    await seller.getByRole("button", { name: "NVDA" }).click();
+    await waitText(seller.locator(".tape-row"), "$125.00");
+    stream({ trade: { at, price: 125.5, size: 40 } });
+    await waitText(seller.locator(".tape-row"), "+$5.50 (+4.58%)");
+    await waitText(seller.locator(".stock-info"), "Quote stale");
+    await waitText(seller.locator(".tape-row"), "SYNTHETIC FIXTURE");
+    await seller.getByRole("button", { name: "15m", exact: true }).click();
+    await waitText(seller.locator(".ohlc"), "20:45:00");
+    await seller.getByRole("button", { name: "5m", exact: true }).click();
+    await waitText(seller.locator(".ohlc"), "20:55:00");
+    await seller.locator(".candles canvas").first().waitFor();
+    assert.equal(await seller.locator(".symbol-chip").innerText(), "SYMBOL 1");
+    assert.equal(
+      await seller.getByLabel("LIMIT PRICE ticks").inputValue(),
+      "100",
+    );
+    await waitText(seller.locator("tbody tr"), "partial fill");
     for (const [name, width, height] of [
       ["desktop-1440", 1440, 900],
       ["desktop-1920", 1920, 1080],
@@ -181,6 +273,7 @@ test(
     const accessibility = await new AxeBuilder({ page: seller })
       .withTags(["wcag2a", "wcag2aa"])
       .analyze();
+    assert.deepEqual(errors, []);
     assert.deepEqual(
       accessibility.violations.map((v) => ({
         id: v.id,
@@ -211,6 +304,11 @@ test(
     await buyer.getByLabel("QUANTITY units").fill("1");
     await buyer.getByRole("button", { name: "Submit buy order" }).click();
     await waitText(buyer.locator("tbody tr"), "Market price bound");
+    if (screenshots)
+      await buyer.screenshot({
+        path: path.join(screenshots, "risk.png"),
+        fullPage: true,
+      });
     await seller.getByRole("button", { name: "Cancel", exact: true }).click();
     await waitText(seller.locator("tbody tr").first(), "cancelled");
     await seller.getByLabel("LIMIT PRICE ticks").fill("101");

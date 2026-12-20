@@ -2,6 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ServerMessage } from "../adapter/messages";
 import PriceChart from "./price-chart";
+import MarketPanel from "./market-panel";
 import {
   format,
   initialState,
@@ -232,7 +233,7 @@ export default function Home() {
                 : "EXCHANGE DISCONNECTED"}
           </span>
           <span className={state.feed === "live" ? "live" : "warn"}>
-            ● FEED {state.feed.toUpperCase()}
+            ● SIM FEED {state.feed.toUpperCase()}
           </span>
           {!state.recovery &&
             state.sessionUncertain &&
@@ -361,7 +362,7 @@ export default function Home() {
               WORKSPACE <span>/</span> TRADING
             </div>
             <h1>Trading terminal</h1>
-            <p>Exchange activity · observed in this browser session</p>
+            <p>SIMULATED EXECUTION · Chronos C++ exchange · prices in ticks</p>
           </div>
           <form onSubmit={selectSymbol} className="symbol-form">
             <label htmlFor="symbol">SYMBOL ID</label>
@@ -409,43 +410,49 @@ export default function Home() {
         </section>
         <div className="grid">
           <div className="main-column">
-            <section className="panel chart-panel">
-              <div className="panel-head">
-                <div>
-                  <h2>Price & volume</h2>
-                  <p>Symbol {state.symbol} · observed session trades</p>
+            <MarketPanel />
+            <details className="panel">
+              <summary className="sim-title">
+                Simulated trades · Symbol {state.symbol} · Price &amp; volume
+              </summary>
+              <section className="panel chart-panel">
+                <div className="panel-head">
+                  <div>
+                    <h2>Price & volume</h2>
+                    <p>Symbol {state.symbol} · observed session trades</p>
+                  </div>
+                  <span className="tag">SESSION ONLY</span>
                 </div>
-                <span className="tag">SESSION ONLY</span>
-              </div>
-              {state.trades.length ? (
-                <>
-                  <PriceChart trades={state.trades} />
-                  <p className="chart-note">
-                    Observed time in UTC · volume per second · values beyond
-                    chart precision omitted
-                  </p>
-                </>
-              ) : (
-                <div className="chart-empty">
-                  <div className="chart-icon">⌁</div>
-                  <b>Waiting for the first trade</b>
-                  <span>
-                    The chart displays trades observed in this session.
-                    Historical data is unavailable.
-                  </span>
+                {state.trades.length ? (
+                  <>
+                    <PriceChart trades={state.trades} />
+                    <p className="chart-note">
+                      Observed time in UTC · volume per second · values beyond
+                      chart precision omitted
+                    </p>
+                  </>
+                ) : (
+                  <div className="chart-empty">
+                    <div className="chart-icon">⌁</div>
+                    <b>Waiting for the first trade</b>
+                    <span>
+                      The chart displays trades observed in this session.
+                      Historical data is unavailable.
+                    </span>
+                  </div>
+                )}
+                <div className="attribution">
+                  Charts by{" "}
+                  <a
+                    href="https://www.tradingview.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    TradingView
+                  </a>
                 </div>
-              )}
-              <div className="attribution">
-                Charts by{" "}
-                <a
-                  href="https://www.tradingview.com/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  TradingView
-                </a>
-              </div>
-            </section>
+              </section>
+            </details>
             <div className="market-grid">
               <section className="panel">
                 <div className="panel-head">
@@ -697,8 +704,8 @@ export default function Home() {
           CHRONOS · LOCAL DEVELOPMENT{" "}
           <span>
             {state.recovery
-              ? "Simulated data only · experimental recovery"
-              : "Simulated data only · no durable recovery"}
+              ? "Simulated execution · experimental recovery"
+              : "Simulated execution · no durable recovery"}
           </span>
         </footer>
       </div>
