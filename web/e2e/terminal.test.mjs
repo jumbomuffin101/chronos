@@ -45,6 +45,8 @@ test(
         cwd: root,
         env: {
           ...process.env,
+          ALPACA_API_KEY_ID: "",
+          ALPACA_API_SECRET_KEY: "",
           CHRONOS_WEB_DIR: process.cwd(),
           CHRONOS_GATEWAY_PORT: String(gateway),
           CHRONOS_ADAPTER_PORT: String(adapter),
@@ -103,10 +105,28 @@ test(
     });
     const seller = await a.newPage(),
       buyer = await b.newPage();
+    const health = await fetch(`http://127.0.0.1:${adapter}/health`);
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).gatewayTcp, true);
+    // Force one refused upgrade, then let the real browser retry the real adapter.
+    await buyer.addInitScript(() => {
+      window.WebSocket = class extends WebSocket {
+        constructor(url, protocols) {
+          if (String(url).endsWith("/ws") && !sessionStorage.allowAdapter) {
+            url += "/unavailable";
+          }
+          super(url, protocols);
+        }
+      };
+    });
     await Promise.all([
       seller.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
       buyer.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
     ]);
+    await waitText(buyer.locator(".session-warning"), "Retrying connection");
+    await buyer.evaluate(() => {
+      sessionStorage.allowAdapter = "1";
+    });
     await Promise.all([
       waitText(seller.locator(".top-meta"), "FEED LIVE"),
       waitText(buyer.locator(".top-meta"), "FEED LIVE"),

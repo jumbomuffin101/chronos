@@ -1,5 +1,9 @@
 # Chronos execution ledger
 
+## 2026-12-20 · Active v1.1 · local terminal
+
+[Execution plan](../.agent/v1.1.md). Clean release base 858858b827eeec7f6c05b7fcd2c37e346fb44c93. Chromium against Next alone reproduced ERR_CONNECTION_REFUSED on 8090. Starting the adapter did not reconnect the page and /health returned ok without gateway. WSL Node 22.22.3, disposable Linux build, evidence under ignored build/v11-check. First launcher pass included two real sessions and 5/5 launcher/browser tests. Next run the added failure probes and integrate read-only IEX. No release or deployment authorized.
+
 ## 2026-12-18 · M0 PASS · M1 open
 
 Local main and cached origin/main at ed7f5f85c523674c2fa73546852afe4c1bed6274. Inspected the 335 tracked file inventory and 44 reachable commit subjects. Index initially clean. No fetch or branch change. Nine unstaged files (+429/-72) and three untracked files preceded the five setup documents.

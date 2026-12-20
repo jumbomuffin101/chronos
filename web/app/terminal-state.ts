@@ -121,6 +121,7 @@ export function reducer(s: State, a: Action): State {
     return {
       ...s,
       browserStatus: "connecting",
+      notice: "",
       privateStatus: "connecting",
       publicStatus: "connecting",
       feed: "waiting",
@@ -183,7 +184,7 @@ export function reducer(s: State, a: Action): State {
       notice: s.recovery
         ? "Session locked. Reconnect to the same adapter and authenticate again."
         : a.unavailable
-          ? "Adapter unavailable. Start the gateway and adapter, then start a new session."
+          ? "Adapter unavailable. Check the launcher URL and adapter port."
           : "Browser disconnected. Pending outcomes are uncertain and resting orders may remain; this session cannot be recovered.",
     };
   const m = a.message;

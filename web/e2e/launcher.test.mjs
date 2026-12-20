@@ -49,7 +49,7 @@ test(
       );
       await writeFile(
         path.join(dir, "node_modules/tsx/dist/cli.mjs"),
-        `import http from 'node:http'; http.createServer((req,res) => res.end('ok')).listen(${adapterPort}, '127.0.0.1', () => console.log('Chronos adapter:'));\n`,
+        `import http from 'node:http'; http.createServer((req,res) => res.end(JSON.stringify({service:'chronos-adapter',status:'ready'}))).listen(${adapterPort}, '127.0.0.1', () => console.log('Chronos adapter:'));\n`,
       );
       await writeFile(
         path.join(dir, "node_modules/next/dist/bin/next"),

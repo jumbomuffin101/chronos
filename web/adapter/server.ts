@@ -1,4 +1,5 @@
 import http from "node:http";
+import net from "node:net";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { ExchangeConnection } from "./connection";
@@ -146,10 +147,34 @@ export function createAdapter(
   allowedOrigin: string,
   recovery?: Recovery,
 ) {
-  const server = http.createServer((req, res) => {
+  let checking: Promise<boolean> | undefined;
+  const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/health") {
-      res.writeHead(200);
-      res.end("ok\n");
+      // Never log in or send protocol bytes during a health check.
+      checking ??= new Promise<boolean>((resolve) => {
+        const probe = net.connect(gatewayPort, "127.0.0.1");
+        const done = (ok: boolean) => {
+          probe.destroy();
+          resolve(ok);
+        };
+        probe.setTimeout(750, () => done(false));
+        probe.once("connect", () => done(true));
+        probe.once("error", () => done(false));
+      }).finally(() => {
+        checking = undefined;
+      });
+      const ok = await checking;
+      res.writeHead(ok ? 200 : 503, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      });
+      res.end(
+        JSON.stringify({
+          service: "chronos-adapter",
+          status: ok ? "ready" : "degraded",
+          gatewayTcp: ok,
+        }),
+      );
     } else {
       res.writeHead(404);
       res.end();

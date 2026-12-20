@@ -19,6 +19,7 @@ export default function Home() {
     [symbolInput, setSymbolInput] = useState("1"),
     [generation, setGeneration] = useState(0);
   const socket = useRef<WebSocket | null>(null),
+    retries = useRef(0),
     nextOrder = useRef(0n),
     nextCommand = useRef(0n),
     selected = useRef(1),
@@ -37,6 +38,23 @@ export default function Home() {
       );
   }, [state.receipt]);
   useEffect(() => {
+    if (
+      state.browserStatus !== "unavailable" ||
+      state.recovery ||
+      state.sessionUncertain
+    )
+      return;
+    const timer = setTimeout(
+      () => {
+        retries.current++;
+        dispatch({ type: "new-session" });
+        setGeneration((x) => x + 1);
+      },
+      Math.min(15000, 1000 * 2 ** retries.current),
+    );
+    return () => clearTimeout(timer);
+  }, [state.browserStatus, state.recovery, state.sessionUncertain]);
+  useEffect(() => {
     let disposed = false;
     let opened = false;
     let identified = false;
@@ -47,6 +65,7 @@ export default function Home() {
     ws.onopen = () => {
       if (!disposed) {
         opened = true;
+        retries.current = 0;
         dispatch({ type: "browser.open" });
       }
     };
@@ -247,6 +266,24 @@ export default function Home() {
         </div>
       </header>
       <div className="workspace">
+        {!state.recovery && state.browserStatus === "unavailable" && (
+          <div className="session-warning" role="status">
+            Adapter unavailable. Run <code>bash scripts/chronos-local.sh</code>{" "}
+            in Linux or WSL and open the exact 127.0.0.1 URL it prints.{" "}
+            {state.sessionUncertain
+              ? "Choose New session when ready."
+              : "Retrying connection automatically."}
+          </div>
+        )}
+        {!state.recovery &&
+          state.browserStatus === "connected" &&
+          (state.privateStatus === "disconnected" ||
+            state.publicStatus === "disconnected") && (
+            <div className="session-warning">
+              Check gateway TCP readiness at the adapter’s /health endpoint
+              before starting a new session.
+            </div>
+          )}
         {state.recovery && (
           <section className="recovery" aria-label="Durable session">
             {state.browserStatus !== "connected" ? (
