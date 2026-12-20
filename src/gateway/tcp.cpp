@@ -2,6 +2,9 @@
 #include "chronos/exchange/live_owner.hpp"
 #include "chronos/gateway/ingress.hpp"
 
+#ifdef CHRONOS_DURABLE_GATEWAY
+#include "durable.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -11,6 +14,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <fcntl.h>
+#include <future>
 #include <limits>
 #include <mutex>
 #include <netinet/in.h>
@@ -130,9 +134,9 @@ class Gateway::Impl {
     struct Session {
         Socket socket;
         FrameDecoder decoder;
-        std::vector<std::uint8_t> output;
+        std::vector<std::uint8_t> output, encoded;
         std::size_t sent = 0;
-        std::uint64_t id;
+        std::uint64_t id = 0, awaiting = 0, report_sequence = 0;
         bool active = false;
         bool closing = false;
         bool dead = false;
@@ -146,7 +150,12 @@ class Gateway::Impl {
   public:
     Impl(std::uint16_t port, std::size_t maximum, std::chrono::milliseconds idle,
          TransportOptions options, exchange::RiskLimits default_risk,
-         exchange::AllocationMode allocation)
+         exchange::AllocationMode allocation
+#ifdef CHRONOS_DURABLE_GATEWAY
+         ,
+         std::optional<DurableConfig> config = {}
+#endif
+         )
         : listener_(::socket(AF_INET, SOCK_STREAM, 0)), maximum_(maximum), idle_(idle),
           exchange_(maximum, 1024, 128, 1024, allocation), options_(options),
           default_risk_(std::move(default_risk)), allocation_(allocation) {
@@ -163,16 +172,21 @@ class Gateway::Impl {
         address.sin_family = AF_INET;
         address.sin_port = htons(port);
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (::bind(listener_.get(), reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0 ||
-            ::listen(listener_.get(), 64) < 0)
+        if (::bind(listener_.get(), reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0)
             throw std::runtime_error("loopback bind/listen failed");
         socklen_t length = sizeof(address);
         if (::getsockname(listener_.get(), reinterpret_cast<sockaddr *>(&address), &length) < 0)
             throw std::runtime_error("getsockname failed");
         port_ = ntohs(address.sin_port);
+#ifdef CHRONOS_DURABLE_GATEWAY
+        config_ = std::move(config);
+#endif
+        auto ready = startup_.get_future();
         thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
+        ready.get();
     }
     ~Impl() { stop(); }
+    std::array<std::uint8_t, 16> epoch() const noexcept { return epoch_; }
     void stop() noexcept {
         std::lock_guard lock{stop_mutex_};
         if (thread_.joinable()) {
@@ -188,6 +202,7 @@ class Gateway::Impl {
     }
     std::uint16_t port() const noexcept { return port_; }
     bool running() const noexcept { return running_.load(); }
+    bool failed() const noexcept { return failed_.load(); }
     bool control(std::uint64_t session, bool configure, bool killed,
                  const exchange::RiskLimits &limits, std::chrono::milliseconds timeout) {
         if (timeout.count() <= 0 || timeout > std::chrono::seconds(60) ||
@@ -259,9 +274,17 @@ class Gateway::Impl {
             trace(options_.trace, TracePoint::ControlStarted, command->session, 0);
             bool result = false;
             try {
-                result = command->configure
-                             ? exchange_.configure_risk(command->session, command->limits)
-                             : exchange_.set_killed(command->session, command->killed);
+#ifdef CHRONOS_DURABLE_GATEWAY
+                if (durable_)
+                    result = !durable_->failed() &&
+                             durable_->control(command->session,
+                                               command->configure ? &command->limits : nullptr,
+                                               command->killed);
+                else
+#endif
+                    result = command->configure
+                                 ? exchange_.configure_risk(command->session, command->limits)
+                                 : exchange_.set_killed(command->session, command->killed);
             } catch (...) {
                 result = false;
             }
@@ -276,8 +299,8 @@ class Gateway::Impl {
         }
     }
     bool queue(Session &session, const Frame &frame) {
-        std::vector<std::uint8_t> bytes;
-        if (!encode_frame(frame, bytes) ||
+        auto &bytes = session.encoded;
+        if (!encode_frame(frame, bytes, mode_) ||
             bytes.size() > max_output - (session.output.size() - session.sent))
             return false;
         if (session.sent != 0) {
@@ -300,6 +323,13 @@ class Gateway::Impl {
                 queue(session, error_frame(ProtocolError::HandshakeRequired, frame.request_id));
                 return false;
             }
+#ifdef CHRONOS_DURABLE_GATEWAY
+            if (durable_ && !(session.id = durable_->authenticate(frame))) {
+                session.closing = true;
+                queue(session, error_frame(ProtocolError::AuthenticationFailed, frame.request_id));
+                return false;
+            }
+#endif
             session.active = true;
             response.type = MessageType::HelloAck;
             response.payload_size = 8;
@@ -311,8 +341,11 @@ class Gateway::Impl {
             response.type = MessageType::EchoReply;
         } else if (frame.type == MessageType::SubmitOrder ||
                    frame.type == MessageType::CancelOrder || frame.type == MessageType::Subscribe ||
-                   frame.type == MessageType::Unsubscribe) {
-            if (!ingress.push(session.id, frame))
+                   frame.type == MessageType::Unsubscribe || frame.type == MessageType::ReportAck) {
+            if (frame.type == MessageType::ReportAck && session.report_inflight &&
+                wire64(frame.payload.data()) == session.report_sequence)
+                response = error_frame(ProtocolError::InvalidPayload, frame.request_id);
+            else if (!ingress.push(session.id, frame))
                 response = error_frame(ProtocolError::IngressFull, frame.request_id);
             else {
                 trace(options_.trace, TracePoint::CommandEnqueued, session.id, frame.request_id);
@@ -326,6 +359,27 @@ class Gateway::Impl {
     }
     void dispatch(Session &session, const Frame &frame) {
         trace(options_.trace, TracePoint::Dispatch, session.id, frame.request_id);
+#ifdef CHRONOS_DURABLE_GATEWAY
+        if (durable_) {
+            constexpr auto bound = header_size + 17;
+            if (session.output.size() - session.sent > max_output - bound) {
+                session.dead = true;
+                return;
+            }
+            auto &bytes = session.encoded;
+            if (session.sent) {
+                session.output.erase(session.output.begin(),
+                                     session.output.begin() +
+                                         static_cast<std::ptrdiff_t>(session.sent));
+                session.sent = 0;
+            }
+            auto reply = durable_->dispatch(session.id, frame, session.awaiting);
+            if (!encode_frame(reply, bytes, mode_))
+                throw std::logic_error("invalid durable reply");
+            session.output.insert(session.output.end(), bytes.begin(), bytes.end());
+            return;
+        }
+#endif
         const auto *p = frame.payload.data();
         if (frame.type == MessageType::Subscribe || frame.type == MessageType::Unsubscribe) {
             const auto symbol = (static_cast<std::uint32_t>(p[0]) << 24) |
@@ -428,6 +482,8 @@ class Gateway::Impl {
         }
     }
     bool queue_report(Session &session) {
+        if (session.awaiting)
+            return true;
         const auto report = exchange_.front(session.id);
         if (!report || session.report_inflight || !session.output.empty())
             return true;
@@ -453,6 +509,7 @@ class Gateway::Impl {
             return false;
         session.report_inflight = true;
         session.report_request = report->request_id;
+        session.report_sequence = report->sequence;
         session.report_kind = static_cast<std::uint8_t>(report->kind);
         trace(options_.trace, TracePoint::ReportQueued, session.id, report->request_id,
               session.report_kind);
@@ -488,12 +545,29 @@ class Gateway::Impl {
     void run(std::stop_token stop) noexcept {
         try {
             exchange_.bind();
+#ifdef CHRONOS_DURABLE_GATEWAY
+            if (config_) {
+                durable_ = std::make_unique<DurableEngine>(exchange_, *config_, default_risk_);
+                mode_ = WireMode::Durable;
+                epoch_ = durable_->epoch();
+            }
+#endif
+            if (::listen(listener_.get(), 64) < 0)
+                throw std::runtime_error("loopback listen failed");
+            startup_.set_value();
+            started_ = true;
             std::vector<Session> sessions;
             while (!stop.stop_requested()) {
                 process_controls(stop);
+#ifdef CHRONOS_DURABLE_GATEWAY
+                if (durable_ && durable_->failed()) {
+                    failed_ = true;
+                    break;
+                }
+#endif
                 detail::Ingress ingress;
                 for (auto &s : sessions)
-                    if (!s.dead && (!queue_report(s) || !queue_market(s)))
+                    if (!s.dead && s.active && (!queue_report(s) || !queue_market(s)))
                         s.dead = true;
                 const std::size_t count = sessions.size();
                 std::vector<pollfd> fds;
@@ -529,12 +603,18 @@ class Gateway::Impl {
                         }
                         Session session;
                         session.socket = std::move(incoming);
-                        session.id = ++next_id_;
-                        if (!exchange_.open_session(session.id))
-                            continue;
-                        if (!exchange_.configure_risk(session.id, default_risk_)) {
-                            exchange_.close_session(session.id);
-                            continue;
+                        session.decoder = FrameDecoder(mode_);
+                        if (mode_ == WireMode::Durable) {
+                            session.output.reserve(max_output);
+                            session.encoded.reserve(max_frame_size);
+                        } else {
+                            session.id = ++next_id_;
+                            if (!exchange_.open_session(session.id))
+                                continue;
+                            if (!exchange_.configure_risk(session.id, default_risk_)) {
+                                exchange_.close_session(session.id);
+                                continue;
+                            }
                         }
                         trace(options_.trace, TracePoint::SocketConfigured, session.id, 0,
                               options_.tcp_nodelay.value_or(true) ? 1 : 0);
@@ -594,11 +674,19 @@ class Gateway::Impl {
                             s.output.clear();
                             s.sent = 0;
                             if (s.report_inflight) {
-                                exchange_.pop(s.id);
+                                if (mode_ == WireMode::Durable)
+                                    s.awaiting = s.report_sequence;
+                                else
+                                    exchange_.pop(s.id);
                                 s.report_inflight = false;
                             }
                             if (s.market_inflight) {
-                                exchange_.market_pop(s.id, *s.market_inflight);
+#ifdef CHRONOS_DURABLE_GATEWAY
+                                if (durable_)
+                                    durable_->delivered(s.id, *s.market_inflight);
+                                else
+#endif
+                                    exchange_.market_pop(s.id, *s.market_inflight);
                                 s.market_inflight.reset();
                             }
                         }
@@ -620,16 +708,36 @@ class Gateway::Impl {
                     try {
                         dispatch(*it, command.frame);
                     } catch (const std::bad_alloc &) {
+                        if (mode_ == WireMode::Durable)
+                            throw;
                         it->dead = true;
                     }
                 }
                 for (const auto &s : sessions)
-                    if (s.dead)
-                        exchange_.close_session(s.id);
+                    if (s.dead) {
+#ifdef CHRONOS_DURABLE_GATEWAY
+                        if (durable_)
+                            durable_->disconnect(s.id);
+                        else
+#endif
+                            exchange_.close_session(s.id);
+                    }
                 std::erase_if(sessions, [](const Session &s) { return s.dead; });
             }
-        } catch (...) { /* Socket owners close on exit; running() reports service failure. */
+#ifdef CHRONOS_DURABLE_GATEWAY
+            if (durable_ && !durable_->failed())
+                for (const auto &s : sessions)
+                    durable_->disconnect(s.id);
+#endif
+        } catch (...) {
+            failed_ = true;
+            if (!started_)
+                startup_.set_exception(std::current_exception());
         }
+#ifdef CHRONOS_DURABLE_GATEWAY
+        durable_.reset();
+#endif
+        listener_ = Socket{};
         (void)exchange_.finish();
         std::vector<std::shared_ptr<Control>> pending;
         {
@@ -648,6 +756,14 @@ class Gateway::Impl {
             command->completed.notify_one();
         }
     }
+    std::promise<void> startup_;
+    bool started_ = false;
+    WireMode mode_ = WireMode::Volatile;
+    std::array<std::uint8_t, 16> epoch_{};
+#ifdef CHRONOS_DURABLE_GATEWAY
+    std::optional<DurableConfig> config_;
+    std::unique_ptr<DurableEngine> durable_;
+#endif
     Socket listener_;
     std::size_t maximum_;
     std::chrono::milliseconds idle_;
@@ -660,10 +776,17 @@ class Gateway::Impl {
     std::mutex controls_mutex_;
     std::vector<std::shared_ptr<Control>> controls_;
     bool stopping_ = false; // protected by controls_mutex_
-    std::atomic_bool running_{true};
+    std::atomic_bool running_{true}, failed_{false};
     std::mutex stop_mutex_;
     std::jthread thread_;
 };
+#ifdef CHRONOS_DURABLE_GATEWAY
+Gateway::Gateway(DurableConfig config, std::uint16_t port, TransportOptions options,
+                 exchange::RiskLimits risk)
+    : impl_(std::make_unique<Impl>(port, 16, std::chrono::seconds(5), options, std::move(risk),
+                                   exchange::AllocationMode::Exclusive, std::move(config))) {}
+std::array<std::uint8_t, 16> Gateway::epoch() const noexcept { return impl_->epoch(); }
+#endif
 Gateway::Gateway(std::uint16_t port, std::size_t max_sessions, std::chrono::milliseconds idle,
                  TransportOptions options, exchange::RiskLimits default_risk,
                  exchange::AllocationMode allocation)
@@ -672,6 +795,7 @@ Gateway::Gateway(std::uint16_t port, std::size_t max_sessions, std::chrono::mill
 Gateway::~Gateway() = default;
 std::uint16_t Gateway::port() const noexcept { return impl_->port(); }
 bool Gateway::running() const noexcept { return impl_->running(); }
+bool Gateway::failed() const noexcept { return impl_->failed(); }
 bool Gateway::configure_risk(std::uint64_t session, const exchange::RiskLimits &limits,
                              std::chrono::milliseconds timeout) {
     return impl_->control(session, true, false, limits, timeout);
@@ -688,8 +812,10 @@ std::optional<exchange::Report> Gateway::pending_report(std::uint64_t session) c
     return impl_->pending_report(session);
 }
 
-Client::Client(std::uint16_t port, std::chrono::milliseconds timeout, TransportOptions options)
-    : socket_(::socket(AF_INET, SOCK_STREAM, 0)), timeout_(timeout), options_(options) {
+Client::Client(std::uint16_t port, std::chrono::milliseconds timeout, TransportOptions options,
+               WireMode mode)
+    : socket_(::socket(AF_INET, SOCK_STREAM, 0)), timeout_(timeout), mode_(mode), decoder_(mode),
+      options_(options) {
     if (socket_.get() < 0 || port == 0 || timeout.count() <= 0 ||
         timeout > std::chrono::seconds(60))
         throw std::invalid_argument("invalid client configuration");
@@ -718,7 +844,7 @@ bool Client::send(const Frame &request) {
     trace(options_.trace, TracePoint::ClientSendStart, 0, request.request_id);
     std::vector<std::uint8_t> encoded;
     const bool result =
-        encode_frame(request, encoded) && write_all(socket_.get(), encoded, timeout_);
+        encode_frame(request, encoded, mode_) && write_all(socket_.get(), encoded, timeout_);
     trace(options_.trace, TracePoint::ClientSendEnd, 0, request.request_id, result ? 1 : 0);
     return result;
 }

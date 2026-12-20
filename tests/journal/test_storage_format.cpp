@@ -302,6 +302,57 @@ TEST(StorageFormat, WriterRejectsNonOwnerMutation) {
     EXPECT_EQ(writer.boundary().lsn, 0U);
 }
 
+TEST(StorageFormat, PreviewMatchesActualCommitWithoutMutatingFiles) {
+    TemporaryDirectory temp;
+    storage::Identity id{};
+    id.context[0] = 1;
+    id.epoch[0] = 2;
+    id.configuration[0] = 3;
+    id.initial_state[0] = 4;
+    storage::Writer writer(temp.path(), id);
+    const auto journal_path = temp.path() / "chronos-stor01.journal";
+    const auto manifest_path = temp.path() / "chronos-stor01.manifest";
+    const auto original_journal = read_bytes(journal_path);
+    const auto original_manifest = read_bytes(manifest_path);
+    const std::array<std::uint8_t, 2> command{1, 2};
+    const std::array<std::uint8_t, 1> outcome{3};
+    storage::Digest candidate{};
+    candidate[0] = 4;
+    const auto predicted = writer.preview_append(command, outcome, candidate, false);
+    EXPECT_EQ(writer.state(), storage::State::Ready);
+    EXPECT_EQ(writer.boundary().lsn, 0U);
+    EXPECT_EQ(read_bytes(journal_path), original_journal);
+    EXPECT_EQ(read_bytes(manifest_path), original_manifest);
+    const auto rejected = writer.preview_append(command, outcome, candidate, true);
+    EXPECT_NE(predicted.prefix, rejected.prefix);
+    const auto actual = writer.append(command, outcome, candidate, false);
+    EXPECT_EQ(predicted.lsn, actual.lsn);
+    EXPECT_EQ(predicted.offset, actual.offset);
+    EXPECT_EQ(predicted.generation, actual.generation);
+    EXPECT_EQ(predicted.prefix, actual.prefix);
+    const auto next = writer.preview_append(command, outcome, candidate, false);
+    EXPECT_EQ(next.lsn, 2U);
+    EXPECT_NE(next.prefix, predicted.prefix);
+    const auto second = writer.append(command, outcome, candidate, false);
+    EXPECT_EQ(next.prefix, second.prefix);
+    EXPECT_EQ(next.offset, second.offset);
+    candidate = {};
+    EXPECT_THROW((void)writer.preview_append(command, outcome, candidate, false),
+                 std::length_error);
+    EXPECT_EQ(writer.state(), storage::State::TerminalPublished);
+    EXPECT_EQ(writer.boundary().prefix, second.prefix);
+    bool rejected_thread = false;
+    std::thread other([&] {
+        try {
+            (void)writer.preview_append(command, outcome, candidate, false);
+        } catch (const std::logic_error &) {
+            rejected_thread = true;
+        }
+    });
+    other.join();
+    EXPECT_TRUE(rejected_thread);
+}
+
 TEST(StorageFormat, WriterRejectsConflictingProcess) {
     TemporaryDirectory temp;
     storage::Identity id{};

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -81,8 +82,33 @@ class Socket {
 [[nodiscard]] bool write_all(int fd, std::span<const std::uint8_t> bytes,
                              std::chrono::milliseconds timeout);
 
+#ifdef CHRONOS_DURABLE_GATEWAY
+struct DurableConfig {
+    std::filesystem::path directory, trust, credentials;
+    bool create = false;
+};
+struct DurableInspection {
+    std::array<std::uint8_t, 16> epoch{};
+    std::uint64_t lsn{}, high_water{}, trades{};
+    std::array<std::uint8_t, 32> state{};
+};
+[[nodiscard]] DurableInspection inspect_durable(const DurableConfig &config,
+                                                const exchange::RiskLimits &risk = {});
+#ifdef CHRONOS_TEST_GATE_SEAM
+enum class DurableStage { BeforeAppend, AfterJournal, BeforeInstall, BeforeReply };
+namespace detail {
+inline void (*durable_hook)(DurableStage) noexcept = nullptr;
+}
+#endif
+#endif
+
 class Gateway {
   public:
+#ifdef CHRONOS_DURABLE_GATEWAY
+    std::array<std::uint8_t, 16> epoch() const noexcept;
+    explicit Gateway(DurableConfig config, std::uint16_t port = 0, TransportOptions options = {},
+                     exchange::RiskLimits default_risk = {});
+#endif
     explicit Gateway(std::uint16_t port = 0, std::size_t max_sessions = 16,
                      std::chrono::milliseconds idle_timeout = std::chrono::seconds(5),
                      TransportOptions options = {}, exchange::RiskLimits default_risk = {},
@@ -93,7 +119,9 @@ class Gateway {
     [[nodiscard]] std::uint16_t port() const noexcept;
     [[nodiscard]] bool running() const noexcept;
     // Synchronous local administration; applied on the owner thread. A false
-    // return means the request was rejected or cancelled before application.
+    // return in volatile mode means rejection or cancellation. In durable
+    // mode, check failed() after joining and inspect any unknown outcome.
+    [[nodiscard]] bool failed() const noexcept;
     [[nodiscard]] bool configure_risk(std::uint64_t session, const exchange::RiskLimits &limits,
                                       std::chrono::milliseconds timeout = std::chrono::seconds(2));
     [[nodiscard]] bool set_killed(std::uint64_t session, bool killed,
@@ -112,7 +140,7 @@ class Gateway {
 class Client {
   public:
     explicit Client(std::uint16_t port, std::chrono::milliseconds timeout = std::chrono::seconds(2),
-                    TransportOptions options = {});
+                    TransportOptions options = {}, WireMode mode = WireMode::Volatile);
     [[nodiscard]] bool send(const Frame &request);
     [[nodiscard]] bool receive(Frame &response);
     [[nodiscard]] bool exchange(const Frame &request, Frame &response);
@@ -120,6 +148,7 @@ class Client {
   private:
     Socket socket_;
     std::chrono::milliseconds timeout_;
+    WireMode mode_;
     FrameDecoder decoder_;
     std::deque<Frame> pending_;
     TransportOptions options_;

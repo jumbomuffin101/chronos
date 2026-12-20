@@ -12,6 +12,7 @@ namespace chronos::gateway {
 inline constexpr std::size_t header_size = 16;
 inline constexpr std::size_t max_frame_size = 4096;
 inline constexpr std::uint8_t protocol_version = 3;
+enum class WireMode : std::uint8_t { Volatile = protocol_version, Durable = 4 };
 
 enum class MessageType : std::uint8_t {
     Hello = 1,
@@ -28,7 +29,8 @@ enum class MessageType : std::uint8_t {
     Subscribe = 20,
     Unsubscribe = 21,
     MarketAck = 22,
-    MarketData = 23
+    MarketData = 23,
+    ReportAck = 24
 };
 enum class ProtocolError : std::uint16_t {
     None = 0,
@@ -43,7 +45,9 @@ enum class ProtocolError : std::uint16_t {
     UnsupportedOperation = 9,
     UnexpectedMessage = 10,
     ExchangeRejected = 11,
-    IngressFull = 12
+    IngressFull = 12,
+    AuthenticationFailed = 13,
+    ConflictingRetry = 14
 };
 
 // Logical fields only; native struct layout is never serialized.
@@ -83,7 +87,8 @@ struct Frame {
     std::size_t payload_size = 0;
 };
 
-[[nodiscard]] bool encode_frame(const Frame &frame, std::vector<std::uint8_t> &output);
+[[nodiscard]] bool encode_frame(const Frame &frame, std::vector<std::uint8_t> &output,
+                                WireMode mode = WireMode::Volatile);
 void write_u64(std::span<std::uint8_t, 8> out, std::uint64_t value) noexcept;
 [[nodiscard]] std::uint64_t read_u64(std::span<const std::uint8_t, 8> in) noexcept;
 
@@ -91,12 +96,15 @@ void write_u64(std::span<std::uint8_t, 8> out, std::uint64_t value) noexcept;
 // complete frame; an error is terminal and finish() diagnoses incomplete EOF.
 class FrameDecoder {
   public:
+    FrameDecoder() = default;
+    explicit FrameDecoder(WireMode mode) : mode_(mode) {}
     using Handler = std::function<bool(const Frame &)>;
     [[nodiscard]] ProtocolError feed(std::span<const std::uint8_t> input, const Handler &handler);
     [[nodiscard]] ProtocolError finish() const noexcept;
     [[nodiscard]] std::size_t buffered() const noexcept { return used_; }
 
   private:
+    WireMode mode_ = WireMode::Volatile;
     std::array<std::uint8_t, max_frame_size> buffer_{};
     std::size_t used_ = 0;
     std::size_t expected_ = header_size;

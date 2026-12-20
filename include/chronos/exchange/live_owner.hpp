@@ -21,6 +21,7 @@ struct PreparedScopeResult {
 // Encapsulates a fresh live exchange. Binding happens once on the event-loop
 // context; no mutable exchange reference or transfer operation is exposed.
 class LiveExchangeOwner final {
+    friend class gateway::DurableEngine;
     struct Context {};
     enum class Phase { Unbound, Binding, Active, Finishing, Stopped };
     static const std::shared_ptr<const Context> &current_context() {

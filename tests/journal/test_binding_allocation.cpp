@@ -14,6 +14,7 @@
 
 namespace {
 thread_local int fail_after = -1;
+thread_local chronos::exchange::RestrictedReplay::Operation *caller_input = nullptr;
 thread_local void (*cleanup_hook)() noexcept = nullptr;
 thread_local chronos::exchange::PreparedHandoff *cleanup_owner = nullptr;
 thread_local bool cleanup_rejected = false;
@@ -76,6 +77,10 @@ TEST(PreparedHandoffAllocation, PublicationPerformsNoAllocationAfterDecisionBoun
     }
 }
 void *operator new(std::size_t n) {
+    if (caller_input) {
+        caller_input->args[0] = 2;
+        caller_input = nullptr;
+    }
     if (fail_after == 0) {
         fail_after = -1;
         throw std::bad_alloc{};
@@ -107,6 +112,80 @@ void operator delete(void *p, const std::nothrow_t &) noexcept { ::operator dele
 namespace ct = chronos::journal::canonical_transaction;
 namespace ps = chronos::journal::posix_storage;
 using Replay = chronos::exchange::RestrictedReplay;
+
+TEST(PreparedHandoffAllocation, SnapshotsCallerBeforeClone) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    Handoff::Identity context{}, epoch{};
+    context[0] = 1;
+    epoch[0] = 2;
+    Replay reference;
+    Replay::Operation original{Replay::Kind::Open};
+    original.args[0] = 1;
+    ASSERT_TRUE(reference.apply(original).committed);
+    const auto check = [&](auto &owner) {
+        auto input = original;
+        caller_input = &input;
+        const auto result = owner.apply(input);
+        caller_input = nullptr;
+        ASSERT_TRUE(result.committed);
+        EXPECT_EQ(input.args[0], 2U);
+        EXPECT_EQ(owner.recorded_evidence(0).operation.args, original.args);
+        EXPECT_TRUE(owner.canonical_state() == reference.canonical_state());
+    };
+    Replay direct;
+    Replay gated(Replay::InMemoryAuthorization{}, context);
+    Handoff prepared(context, epoch);
+    check(direct);
+    check(gated);
+    check(prepared);
+}
+
+TEST(PreparedHandoffAllocation, WriterRejectsAppendDuringPlanCleanup) {
+    char path[] = "/tmp/chronos-plan-cleanup-XXXXXX";
+    ASSERT_NE(::mkdtemp(path), nullptr);
+    struct Cleanup {
+        const char *path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{path};
+    ps::Identity identity{};
+    identity.context[0] = 1;
+    identity.epoch[0] = 2;
+    identity.configuration[0] = 3;
+    identity.initial_state[0] = 4;
+    ps::Writer writer(path, identity);
+    struct Probe {
+        ps::Writer &writer;
+        ps::Digest bytes{1};
+        bool rejected = false;
+        static void run() noexcept {
+            auto &self = *active();
+            if (self.writer.state() != ps::State::TerminalPublished) {
+                cleanup_hook = run;
+                return;
+            }
+            try {
+                (void)self.writer.append(self.bytes, self.bytes, self.bytes, false);
+            } catch (const std::logic_error &) {
+                self.rejected = true;
+            } catch (...) {
+            }
+        }
+        static Probe *&active() {
+            static thread_local Probe *probe = nullptr;
+            return probe;
+        }
+    } probe{writer};
+    Probe::active() = &probe;
+    cleanup_hook = Probe::run;
+    const auto terminal = writer.append(probe.bytes, probe.bytes, probe.bytes, false);
+    cleanup_hook = nullptr;
+    Probe::active() = nullptr;
+    EXPECT_TRUE(probe.rejected);
+    EXPECT_EQ(writer.boundary().lsn, terminal.lsn);
+}
 
 TEST(PreparedHandoffAllocation, ReentrantCleanupCannotMutateTheOwner) {
     using Handoff = chronos::exchange::PreparedHandoff;
@@ -187,6 +266,71 @@ TEST(PreparedHandoffAllocation, CleanupCannotReenterAfterRefusalOrPublication) {
             EXPECT_EQ(owner.simulated_boundary().lsn, terminal.lsn + 1);
         }
     }
+}
+
+TEST(PreparedHandoffAllocation, PosixPreparationFailuresLeaveGenesisUnchanged) {
+    using Handoff = chronos::exchange::PreparedHandoff;
+    char path[] = "/tmp/chronos-posix-alloc-XXXXXX";
+    ASSERT_NE(::mkdtemp(path), nullptr);
+    struct Cleanup {
+        const char *path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{path};
+    Handoff::Identity recorder{}, epoch{};
+    recorder[0] = 1;
+    epoch[0] = 2;
+    Handoff owner(Handoff::FreshPosix{}, recorder, epoch, path);
+    const auto state = owner.canonical_state();
+    const auto boundary = owner.terminal_boundary();
+    const auto read = [](const std::filesystem::path &p) {
+        std::ifstream file(p, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(file),
+                                         std::istreambuf_iterator<char>());
+    };
+    const auto journal = std::filesystem::path(path) / "chronos-stor01.journal";
+    const auto manifest = std::filesystem::path(path) / "chronos-stor01.manifest";
+    const auto before_journal = read(journal);
+    const auto before_manifest = read(manifest);
+    bool reached_confirmation = false;
+    static thread_local bool confirmed = false;
+    owner.confirmed_hook_for_test([]() noexcept {
+        confirmed = true;
+        fail_after = 0;
+    });
+    Replay::Operation operation{Replay::Kind::Open};
+    operation.args[0] = 1;
+    int failures = 0;
+    bool complete = false;
+    for (int i = 0; i < 1024 && !complete; ++i) {
+        bool committed = false;
+        fail_after = i;
+        try {
+            committed = owner.apply(operation).committed;
+        } catch (const std::bad_alloc &) {
+        }
+        const int remaining = fail_after;
+        fail_after = -1;
+        if (committed) {
+            reached_confirmation = confirmed;
+            EXPECT_EQ(remaining, 0);
+            complete = true;
+        } else {
+            ++failures;
+            EXPECT_EQ(owner.size(), 0U);
+            EXPECT_EQ(owner.canonical_state(), state);
+            EXPECT_EQ(owner.terminal_boundary().prefix, boundary.prefix);
+            EXPECT_EQ(read(journal), before_journal);
+            EXPECT_EQ(read(manifest), before_manifest);
+            EXPECT_NE(owner.state(), Replay::AuthorizationState::FailedStop);
+        }
+    }
+    fail_after = -1;
+    EXPECT_TRUE(complete);
+    EXPECT_TRUE(reached_confirmation);
+    EXPECT_GT(failures, 0);
 }
 
 TEST(BindingAllocation, EncodeAndFileExtractionFailuresNeverPublishPartialState) {

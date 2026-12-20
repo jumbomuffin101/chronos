@@ -133,6 +133,7 @@ Decoded decode(Span b) noexcept {
         operation.args[i] = get(v.legacy, 32 + i * 8, 8);
     if (!exchange::RestrictedReplay::valid_operation(operation))
         return result;
+    v.operation = operation;
     if (!v.gated) {
         if (request_len != 0 || nonzero(v.previous_recorder_prefix) || nonzero(v.recorder_prefix))
             return result;
@@ -205,7 +206,8 @@ Bytes encode(const Identity &id, const exchange::RestrictedReplay::RecordedEvide
     return out;
 }
 
-VerifiedPayloads verify_committed(Span journal, Span manifest, const Expected &expected) {
+static VerifiedPayloads verify_records(Span journal, Span manifest, const Expected &expected,
+                                       std::vector<posix_storage::Boundary> *prior) {
     VerifiedPayloads result{};
     const auto inspected = [&] {
         PROFILE(buffer_scan_ns);
@@ -232,7 +234,15 @@ VerifiedPayloads verify_committed(Span journal, Span manifest, const Expected &e
     std::size_t offset = posix_storage::header_size;
     std::vector<Bytes> staged;
     staged.reserve(static_cast<std::size_t>(expected.transaction_count));
+    Sha256Stream prefix;
+    std::size_t hashed = 0;
     for (std::uint64_t i = 0; i < expected.transaction_count; ++i) {
+        if (prior) {
+            if (!prefix.update(journal.subspan(hashed, offset - hashed)))
+                return result;
+            hashed = offset;
+            prior->push_back({i, offset, i + 1, prefix.finish()});
+        }
         const auto prepare_len = static_cast<std::size_t>(get(journal, offset, 4));
         const auto prepare = posix_storage::decode_record(journal.subspan(offset, prepare_len));
         offset += prepare_len;
@@ -274,7 +284,12 @@ VerifiedPayloads verify_committed(Span journal, Span manifest, const Expected &e
     return result;
 }
 
-FileResult verify_files(const std::filesystem::path &path, const Expected &expected) {
+VerifiedPayloads verify_committed(Span journal, Span manifest, const Expected &expected) {
+    return verify_records(journal, manifest, expected, nullptr);
+}
+
+FileResult verify_files(const std::filesystem::path &path, const Expected &expected,
+                        FilePolicy policy) {
     PROFILE(total_ns);
 #ifdef CHRONOS_STORAGE_TEST_SEAM
     const auto open_start = timestamp();
@@ -315,6 +330,22 @@ FileResult verify_files(const std::filesystem::path &path, const Expected &expec
         ::fstat(manifest.fd, &ms) < 0) {
         result.error_number = errno;
         return result;
+    }
+    if (policy != FilePolicy::ArchivePrefix) {
+        if (ds.st_uid != ::geteuid() || (ds.st_mode & 0022) != 0) {
+            result.status = FileStatus::Invalid;
+            return result;
+        }
+        struct stat temporary {};
+        if (::fstatat(directory.fd, "chronos-stor01.manifest.tmp", &temporary,
+                      AT_SYMLINK_NOFOLLOW) == 0) {
+            result.status = FileStatus::Ambiguous;
+            return result;
+        }
+        if (errno != ENOENT) {
+            result.error_number = errno;
+            return result;
+        }
     }
 #ifdef CHRONOS_STORAGE_TEST_SEAM
     const auto open_end = timestamp();
@@ -357,6 +388,10 @@ FileResult verify_files(const std::filesystem::path &path, const Expected &expec
     }
     if (!stable()) {
         result.status = FileStatus::Conflict;
+        return result;
+    }
+    if (policy != FilePolicy::ArchivePrefix && initial.tail_bytes != 0) {
+        result.status = FileStatus::Ambiguous;
         return result;
     }
     const auto &t = expected.terminal;
@@ -417,7 +452,9 @@ FileResult verify_files(const std::filesystem::path &path, const Expected &expec
         result.status = stable() ? FileStatus::IoError : FileStatus::Conflict;
         return result;
     }
-    auto verified = verify_committed(journal_bytes, manifest_bytes, expected);
+    std::vector<posix_storage::Boundary> prior;
+    auto verified = verify_records(journal_bytes, manifest_bytes, expected,
+                                   policy == FilePolicy::Reconstruct ? &prior : nullptr);
     if (!stable()) {
         result.status = FileStatus::Conflict;
         return result;
@@ -429,6 +466,7 @@ FileResult verify_files(const std::filesystem::path &path, const Expected &expec
     }
     static_assert(std::is_nothrow_move_assignable_v<std::vector<Bytes>>);
     result.transactions_ = std::move(verified.transactions);
+    result.prior_ = std::move(prior);
     result.status = FileStatus::Verified;
     return result;
 }

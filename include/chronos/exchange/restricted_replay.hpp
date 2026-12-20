@@ -111,8 +111,9 @@ class RestrictedReplay final {
 
     // All allocations, execution, record encoding and verification precede
     // publication. False commit is a deliberate abort, not an admitted record.
-    [[nodiscard]] Applied apply(const Operation &op, bool commit = true) {
+    [[nodiscard]] Applied apply(const Operation &input, bool commit = true) {
         require_owner();
+        const Operation op = input;
         if (apply_active_)
             throw std::logic_error("restricted authorization already pending");
         if (authorization_state_ == AuthorizationState::FailedStop)

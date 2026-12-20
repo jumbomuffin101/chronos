@@ -26,6 +26,12 @@ export type Order = {
   beforeCancel?: string;
 };
 export type State = {
+  recovery?: "login" | "active" | "offline";
+  epoch?: string;
+  busy?: boolean;
+  latest?: string;
+  receipt?: { sequence: string };
+  position?: Record<number, string>;
   browserStatus: "connecting" | "connected" | "unavailable" | "disconnected";
   sessionUncertain: boolean;
   privateStatus: string;
@@ -174,11 +180,59 @@ export function reducer(s: State, a: Action): State {
           ? { ...o, status: "uncertain" }
           : o,
       ),
-      notice: a.unavailable
-        ? "Adapter unavailable. Start the gateway and adapter, then start a new session."
-        : "Browser disconnected. Pending outcomes are uncertain and resting orders may remain; this session cannot be recovered.",
+      notice: s.recovery
+        ? "Session locked. Reconnect to the same adapter and authenticate again."
+        : a.unavailable
+          ? "Adapter unavailable. Start the gateway and adapter, then start a new session."
+          : "Browser disconnected. Pending outcomes are uncertain and resting orders may remain; this session cannot be recovered.",
     };
   const m = a.message;
+  if (m.type === "recovery.login")
+    return {
+      ...s,
+      recovery: "login",
+      notice: "Enter your local operator code to connect.",
+    };
+  if (m.type === "recovery.restore")
+    return {
+      ...initialState,
+      browserStatus: "connected",
+      symbol: s.symbol,
+      epoch: m.epoch,
+      recovery: "active",
+      busy: true,
+      notice: "Verifying the session and requesting a fresh snapshot.",
+    };
+  if (m.type === "recovery.offline")
+    return {
+      ...reducer(s, { type: "disconnect" }),
+      browserStatus: "connected",
+      recovery: "offline",
+      receipt: undefined,
+      notice: "Gateway unavailable. Inspect storage before reconnecting.",
+    };
+  if (m.type === "recovery.progress") return { ...s, busy: m.busy };
+  if (m.type === "order.submit")
+    return reducer(s, {
+      type: "submit",
+      order: {
+        id: m.clientOrderId,
+        browserId: m.browserId,
+        symbol: m.symbol,
+        side: m.side,
+        orderType: m.orderType,
+        price: m.price,
+        quantity: m.quantity,
+        remaining: m.quantity,
+        status: "pending",
+      },
+    });
+  if (m.type === "order.cancel")
+    return reducer(s, {
+      type: "cancel",
+      id: m.clientOrderId,
+      browserId: m.browserId,
+    });
   if (m.type === "connection.status") {
     if (m.flow === "private")
       return m.state === "disconnected"
@@ -261,6 +315,20 @@ export function reducer(s: State, a: Action): State {
       "remainder cancelled",
     ];
     const status = names[m.kind] ?? "unknown";
+    if (s.recovery === "active") {
+      const receipt = m.archived ? s.receipt : { sequence: m.sequence };
+      if (s.latest && BigInt(m.sequence) <= BigInt(s.latest))
+        return { ...s, receipt };
+      const order = s.orders.find((o) => o.id === m.clientOrderId);
+      const position = { ...s.position };
+      if (order && (m.kind === 1 || m.kind === 2)) {
+        position[m.symbol] = (
+          BigInt(position[m.symbol] ?? 0) +
+          (order.side === "buy" ? 1n : -1n) * BigInt(m.quantity)
+        ).toString();
+      }
+      s = { ...s, latest: m.sequence, receipt, position };
+    }
     return {
       ...s,
       orders: s.orders.map((o) =>
@@ -271,7 +339,7 @@ export function reducer(s: State, a: Action): State {
             : { ...o, status, remaining: m.remaining },
       ),
       reports: [
-        `${status} · order ${m.clientOrderId} · ${format(m.quantity)} @ ${format(m.price)}`,
+        `${status} · order ${m.clientOrderId} · ${format(m.quantity)} @ ${format(m.price)}${s.recovery ? ` · ID ${m.internalOrderId} · seq ${m.sequence}` : ""}`,
         ...s.reports,
       ].slice(0, 100),
       notice: `Order ${m.clientOrderId}: ${status}.`,
@@ -295,7 +363,7 @@ export function reducer(s: State, a: Action): State {
                 beforeCancel: undefined,
                 reason,
               }
-            : { ...o, status: "rejected", reason },
+            : { ...o, status: "rejected", remaining: "0", reason },
       ),
       notice: `Request for order ${m.clientOrderId} rejected: ${reason}.`,
     };

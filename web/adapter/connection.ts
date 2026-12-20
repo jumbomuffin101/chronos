@@ -1,4 +1,6 @@
 import net from "node:net";
+import type { Recovery } from "./recovery";
+import type { BrowserCommand } from "./messages";
 import {
   Decoder,
   Type,
@@ -29,7 +31,7 @@ const MAX_PENDING = 256;
 const MAX_WRITE = 65536;
 
 export class ExchangeConnection {
-  private readonly decoder = new Decoder();
+  private readonly decoder: Decoder;
   private readonly socket = new net.Socket();
   private readonly pending = new Map<bigint, Pending>();
   private readonly acceptedOrders = new Map<bigint, string>();
@@ -43,13 +45,60 @@ export class ExchangeConnection {
     private readonly port: number,
     private readonly flow: "private" | "public",
     private readonly emit: (message: Message) => void,
-  ) {}
+    private readonly recovery?: Recovery,
+  ) {
+    this.decoder = new Decoder(recovery ? 4 : 3);
+  }
+  private principal() {
+    return this.flow === "private" ? 1n : 2n;
+  }
+  private durableWrite = (bytes: Buffer) => {
+    try {
+      this.write(bytes);
+    } catch {
+      this.socket.destroy();
+    }
+  };
+  durableOrder(
+    command: Extract<BrowserCommand, { type: "order.submit" | "order.cancel" }>,
+  ) {
+    if (!this.recovery || !this.ready || this.closed || this.flow !== "private")
+      throw Error("Durable connection unavailable");
+    this.recovery.submit(
+      command,
+      (id) =>
+        command.type === "order.cancel"
+          ? cancel(id, BigInt(command.clientOrderId))
+          : submit(
+              id,
+              BigInt(command.clientOrderId),
+              command.symbol,
+              command.side,
+              command.orderType,
+              BigInt(command.price),
+              BigInt(command.quantity),
+            ),
+      this.durableWrite,
+    );
+    this.progress();
+  }
+  receipt(sequence: bigint) {
+    if (!this.ready || this.closed || !this.recovery)
+      throw Error("Unavailable");
+    this.recovery.ack(sequence, this.durableWrite);
+    this.progress();
+  }
+  private progress() {
+    this.emit({ type: "recovery.progress", busy: this.recovery!.busy() });
+  }
   start(): void {
     this.socket.setNoDelay(true);
     this.socket.setTimeout(5000);
     this.socket.on("connect", () => {
       try {
-        this.write(frame(Type.Hello, 0n));
+        this.write(
+          this.recovery?.hello(this.principal()) ?? frame(Type.Hello, 0n),
+        );
       } catch {
         this.socket.destroy();
       }
@@ -59,7 +108,10 @@ export class ExchangeConnection {
     );
     this.socket.on("data", (data) => {
       try {
-        this.decoder.push(data, (f) => this.handle(f.type, f.requestId, f));
+        if (!this.closed)
+          this.decoder.push(data, (f) => {
+            if (!this.closed) this.handle(f.type, f.requestId, f);
+          });
       } catch {
         this.socket.destroy(new Error("invalid exchange frame"));
       }
@@ -90,6 +142,7 @@ export class ExchangeConnection {
       throw new Error("request capacity exhausted");
     const id = ++this.nextId;
     const payload = encode(id);
+    if (this.recovery) payload[4] = 4;
     this.pending.set(id, { ...pending, sentAt: Date.now() });
     try {
       this.write(payload);
@@ -147,6 +200,7 @@ export class ExchangeConnection {
       subscription(Type.Unsubscribe, id, sym),
     );
     this.feeds.delete(sym);
+    this.recovery?.forget(sym);
   }
   private handle(
     type: Type,
@@ -156,7 +210,13 @@ export class ExchangeConnection {
     const message = decode(f);
     if (type === Type.HelloAck) {
       if (requestId !== 0n || this.ready) throw new Error("invalid handshake");
+      if (this.recovery && message.session !== this.principal().toString())
+        throw Error("wrong principal");
       this.ready = true;
+      if (this.recovery && this.flow === "private") {
+        this.recovery.retry(this.durableWrite);
+        this.progress();
+      }
       this.socket.setTimeout(0);
       this.emit({
         type: "connection.status",
@@ -182,6 +242,19 @@ export class ExchangeConnection {
       return;
     }
     if (!this.ready) throw new Error("handshake required");
+    if (this.recovery) {
+      if (type === Type.Error) throw Error("durable request refused");
+      if (
+        type === Type.OrderAck ||
+        type === Type.Execution ||
+        type === Type.ReportAck
+      ) {
+        if (this.flow !== "private") throw Error("wrong flow");
+        this.recovery.handle(f, this.emit, this.durableWrite);
+        this.progress();
+        return;
+      }
+    }
     if (type === Type.HealthAck) {
       if (this.pending.get(requestId)?.kind !== "health")
         throw new Error("unexpected health reply");
@@ -336,7 +409,7 @@ export class ExchangeConnection {
     this.pending.clear();
     this.acceptedOrders.clear();
     this.feeds.clear();
-    if (this.flow === "private")
+    if (this.flow === "private" && !this.recovery)
       this.emit({
         type: "session.uncertain",
         reason: "Existing orders cannot be recovered after disconnect.",

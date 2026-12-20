@@ -18,6 +18,7 @@ struct Identity {
     Identifier epoch{};
     Digest configuration{};
     Digest initial_state{};
+    bool operator==(const Identity &) const = default;
 };
 struct Boundary {
     std::uint64_t lsn = 0;
@@ -120,7 +121,14 @@ class Writer final {
     [[nodiscard]] Boundary append(std::span<const std::uint8_t> command,
                                   std::span<const std::uint8_t> outcome,
                                   const Digest &candidate_state, bool rejected);
+    // Computes a proposed next terminal from the owner's in-memory prefix.
+    // It performs no filesystem I/O and is not a commit or authority decision.
+    [[nodiscard]] Boundary preview_append(std::span<const std::uint8_t> command,
+                                          std::span<const std::uint8_t> outcome,
+                                          const Digest &candidate_state, bool rejected);
     [[nodiscard]] State state() const noexcept;
+    [[nodiscard]] Identity identity() const noexcept;
+    [[nodiscard]] std::vector<std::uint8_t> committed_copy() const;
     [[nodiscard]] Boundary boundary() const noexcept;
     [[nodiscard]] std::optional<FailureInfo> failure() const noexcept;
 
