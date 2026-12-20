@@ -1,8 +1,29 @@
 # Chronos execution ledger
 
-## 2026-12-20 · Active v1.1 · local terminal
+## 2026-12-20 · v1.1 · local tests PASS · authenticated IEX unverified
 
-[Execution plan](../.agent/v1.1.md). Clean release base 858858b827eeec7f6c05b7fcd2c37e346fb44c93. Chromium against Next alone reproduced ERR_CONNECTION_REFUSED on 8090. Starting the adapter did not reconnect the page and /health returned ok without gateway. WSL Node 22.22.3, disposable Linux build, evidence under ignored build/v11-check. First launcher pass included two real sessions and 5/5 launcher/browser tests. Next run the added failure probes and integrate read-only IEX. No release or deployment authorized.
+[Execution plan](../.agent/v1.1.md) · [Setup and captures](local-terminal.md). Clean release base 858858b827eeec7f6c05b7fcd2c37e346fb44c93. Local branch codex/chronos-v1.1-terminal. No push, merge, Vercel change, release or deployment. V1.0.0 approvals remain scoped to that release.
+
+### Reproduction and checkpoints
+
+- Chromium against Next alone reproduced ERR_CONNECTION_REFUSED on 8090. Starting the adapter later did not reconnect the page. The old adapter returned ok without a gateway. A reload then showed browser connected and exchange disconnected. This reproduces the symptom without claiming to know the original machine state.
+- 183c1bd1035d6cad7204485ec7c0714a292540ca added the Linux launcher, gateway-aware adapter health and initial retries. An opened socket is never automatically resumed by the trading UI. V4 login and reconciliation stay explicit.
+- cf6e5c5cb57e9897754813dde047c3554e7c94e0 isolated IEX behind a separate origin-checked read-only socket and hardened startup and shutdown. e5f74ef82e7adf3d986a030f35b9104b41e19e26 added the research view, independent numeric ticket and fixture browser assertions. All changed web and launcher files at these checkpoints compared byte-for-byte with the Linux validation tree.
+
+### Local validation
+
+WSL Linux, Node 22.22.3, Chromium via Playwright, npm ci. Disposable archive of the release plus working sources. Unchanged C++ sources. Logs and disposable tree pointer under ignored build/v11-check.
+
+- Storage ON using the AGENTS.md CMake commands. Focused Release PosixAuthority 12/12. Full Debug, Release and ASan/UBSan each 391/391. Independent python3 scripts/check_durable_gateway.py against each gateway reached LSN 27, high-water 2 and one trade with identical final state 9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702.
+- npm run typecheck, lint, format:check, npm test 29/29 and npm run build passed. A scan of .next/static found neither synthetic build markers nor Alpaca credential variable names. Synthetic adapter tests cover request headers, auth denial, 429 cooldown, shared connection, malformed inputs, replacement bars, stale data, correction invalidation, reconnect and shutdown. No actual Alpaca credentials were available. Live access, entitlements and provider behavior remain unverified.
+- npm run test:e2e 5/5. Real browser sessions matched 3 of 5 units at 100 ticks, cancelled, rejected a market buy above its risk bound and marked interrupted outcomes uncertain. Separate synthetic research adapter for chart assertions, no-key buyer, 375/768/1440/1920 widths and axe checks. npm run test:recovery 1/1 with two independent runs agreeing through LSN 44, high-water 3, one trade, final state f1261020b7aea6171793a77d463eda068c934bd47e9e4ffccdb17f31d5813b53. No web tests skipped.
+- First failures retained locally. A single refused upgrade was consumed on development remount, so the test now holds the refusal until observed. A late Playwright route missed selection, then socket interception triggered closed-socket console errors. An independent fixture adapter fixed both. Axe rejected the chart image role with a focusable descendant. A labeled region passed. Typechecking caught a ProcessEnv mismatch and missing Candle import. Final reruns passed. The Linux one-command smoke confirmed both HTTP health responses and SIGINT released all three ports.
+
+### Mounted WSL follow-up
+
+The Windows-mounted dashboard announced Next readiness after 59 seconds but failed the HTTP check at the 120-second deadline. See mounted in build/v11-check. Checkpoint 50576c3787be50bab5dbaee9fcac25ab9c28e5ab changes only the Bash wrapper. It verifies a Linux-native web source snapshot for Windows drive paths. The focused rerun from the actual Windows project directory rebuilt the gateway, installed the isolated web dependencies and reached Next readiness in 516 ms after Next started. Both health endpoints returned ready. Chromium saw the simulated feed live, rested and cancelled an order, and SIGINT closed ports 8088, 8090 and 3000. See mounted-fixed. Earlier matrix results cover identical application sources.
+
+Next command is `bash scripts/chronos-local.sh` from Linux or WSL. Expect the local URL and functioning simulator without keys. For authenticated evidence configure the private root environment locally and check the same venue during active trading. The synthetic captures establish UI behavior only. Keep deployment and release decisions separate.
 
 ## 2026-12-18 · M0 PASS · M1 open
 
