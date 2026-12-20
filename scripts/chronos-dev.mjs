@@ -71,6 +71,7 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 function launch(name, command, args, env = {}, readyMarker) {
+  if (stopping) throw new Error("Startup interrupted");
   const child = spawn(command, args, {
     cwd: web,
     env: { ...localEnv, ...env },

@@ -1,5 +1,7 @@
 import http from "node:http";
 import net from "node:net";
+import { alpaca } from "./alpaca";
+import { supported, type MarketProvider } from "./market";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { ExchangeConnection } from "./connection";
@@ -146,6 +148,7 @@ export function createAdapter(
   gatewayPort: number,
   allowedOrigin: string,
   recovery?: Recovery,
+  provider: MarketProvider = alpaca({}),
 ) {
   let checking: Promise<boolean> | undefined;
   const server = http.createServer(async (req, res) => {
@@ -185,21 +188,50 @@ export function createAdapter(
     maxPayload: 8192,
     perMessageDeflate: false,
   });
+  const market = new WebSocketServer({
+    noServer: true,
+    maxPayload: 32,
+    perMessageDeflate: false,
+  });
+  market.on("connection", (ws) => {
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(() => ws.terminate(), 5000);
+    ws.on("error", () => ws.terminate());
+    ws.once("close", () => {
+      clearTimeout(timer);
+      stop?.();
+    });
+    ws.on("message", (data, binary) => {
+      const t = data.toString();
+      if (binary || stop || !supported(t)) return ws.terminate();
+      clearTimeout(timer);
+      stop = provider.watch(t, (update) => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const json = JSON.stringify(update);
+        if (ws.bufferedAmount + Buffer.byteLength(json) > 262144)
+          return ws.terminate();
+        ws.send(json, (err) => {
+          if (err) ws.terminate();
+        });
+      });
+    });
+  });
   server.on("upgrade", (req, socket, head) => {
+    const target = req.url === "/market" ? market : wss;
     const remote = req.socket.remoteAddress;
     if (
-      req.url !== "/ws" ||
+      (req.url !== "/ws" && req.url !== "/market") ||
       req.headers.origin !== allowedOrigin ||
       (remote !== "127.0.0.1" &&
         remote !== "::1" &&
         remote !== "::ffff:127.0.0.1") ||
-      wss.clients.size >= MAX_CLIENTS
+      target.clients.size >= MAX_CLIENTS
     ) {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) =>
-      wss.emit("connection", ws, req),
+    target.handleUpgrade(req, socket, head, (ws) =>
+      target.emit("connection", ws, req),
     );
   });
   wss.on("connection", (ws) => {
@@ -294,6 +326,9 @@ export function createAdapter(
     server,
     wss,
     close: () => {
+      provider.close?.();
+      for (const client of market.clients) client.terminate();
+      market.close();
       for (const client of wss.clients) client.terminate();
       wss.close();
       server.close();
@@ -308,7 +343,12 @@ if (
   const gatewayPort = port(process.env.CHRONOS_GATEWAY_PORT, 8088);
   const adapterPort = port(process.env.CHRONOS_ADAPTER_PORT, 8090);
   const origin = process.env.CHRONOS_WEB_ORIGIN ?? "http://127.0.0.1:3000";
-  const adapter = createAdapter(gatewayPort, origin, loadRecovery(process.env));
+  const adapter = createAdapter(
+    gatewayPort,
+    origin,
+    loadRecovery(process.env),
+    alpaca(process.env),
+  );
   adapter.server.listen(adapterPort, "127.0.0.1", () =>
     console.log(`Chronos adapter: 127.0.0.1:${adapterPort}`),
   );
