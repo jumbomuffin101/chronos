@@ -1,5 +1,9 @@
 import http from "node:http";
 import net from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { PaperAccount } from "./paper";
+import { paperSockets } from "./paper-sockets";
 import { alpaca } from "./alpaca";
 import { supported, type MarketProvider } from "./market";
 import { pathToFileURL } from "node:url";
@@ -149,6 +153,7 @@ export function createAdapter(
   allowedOrigin: string,
   recovery?: Recovery,
   provider: MarketProvider = alpaca({}),
+  account?: PaperAccount,
 ) {
   let checking: Promise<boolean> | undefined;
   const server = http.createServer(async (req, res) => {
@@ -216,11 +221,15 @@ export function createAdapter(
       });
     });
   });
+  const paper = paperSockets(provider, account);
   server.on("upgrade", (req, socket, head) => {
-    const target = req.url === "/market" ? market : wss;
+    const target =
+      req.url === "/market" ? market : req.url === "/paper" ? paper : wss;
     const remote = req.socket.remoteAddress;
     if (
-      (req.url !== "/ws" && req.url !== "/market") ||
+      (req.url !== "/ws" &&
+        req.url !== "/market" &&
+        (req.url !== "/paper" || !!recovery || !account)) ||
       req.headers.origin !== allowedOrigin ||
       (remote !== "127.0.0.1" &&
         remote !== "::1" &&
@@ -326,6 +335,9 @@ export function createAdapter(
     server,
     wss,
     close: () => {
+      for (const client of paper.clients) client.terminate();
+      paper.close();
+      account?.close();
       provider.close?.();
       for (const client of market.clients) client.terminate();
       market.close();
@@ -343,11 +355,21 @@ if (
   const gatewayPort = port(process.env.CHRONOS_GATEWAY_PORT, 8088);
   const adapterPort = port(process.env.CHRONOS_ADAPTER_PORT, 8090);
   const origin = process.env.CHRONOS_WEB_ORIGIN ?? "http://127.0.0.1:3000";
+  const recovery = loadRecovery(process.env);
+  const provider = alpaca(process.env);
+  const account = recovery
+    ? undefined
+    : new PaperAccount(
+        process.env.CHRONOS_PAPER_PATH ??
+          join(homedir(), ".local", "share", "chronos", "paper-v1.sqlite"),
+        (t) => provider.reference?.(t) ?? { connected: false, quote: null },
+      );
   const adapter = createAdapter(
     gatewayPort,
     origin,
-    loadRecovery(process.env),
-    alpaca(process.env),
+    recovery,
+    provider,
+    account,
   );
   adapter.server.listen(adapterPort, "127.0.0.1", () =>
     console.log(`Chronos adapter: 127.0.0.1:${adapterPort}`),

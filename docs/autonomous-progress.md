@@ -1,5 +1,9 @@
 # Chronos execution ledger
 
+## v1.2 in progress
+
+[Plan](../.agent/v1.2.md). The C++ book requires a counterparty. Preserve it for Exchange Simulation. Paper mode uses the same local origin boundary and provider with separate command IDs, risk checks, decisions and restart records. Never assign an IEX quote a book order ID or v4 storage guarantee.
+
 ## 2026-12-20 · v1.1 · local tests PASS · authenticated IEX unverified
 
 [Execution plan](../.agent/v1.1.md) · [Setup and captures](local-terminal.md). Clean release base 858858b827eeec7f6c05b7fcd2c37e346fb44c93. Local branch codex/chronos-v1.1-terminal. No push, merge, Vercel change, release or deployment. V1.0.0 approvals remain scoped to that release.

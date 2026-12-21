@@ -34,6 +34,7 @@ export type Update = Data & {
   fixture?: boolean;
 };
 export interface MarketProvider {
+  reference?(ticker: Ticker): import("./paper-model").Reference;
   watch(ticker: Ticker, send: (update: Update) => void): () => void;
   close?(): void;
 }

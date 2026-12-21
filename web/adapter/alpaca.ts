@@ -82,6 +82,7 @@ export function alpaca(
   const headers = { "APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret };
   const books = new Map(tickers.map((t) => [t, new Book()]));
   const shutdown = new AbortController();
+  const streamQuotes = new Map<Ticker, NonNullable<Data["quote"]>>();
   let socket: WebSocket | undefined,
     status: Status = "connecting",
     attempts = 0,
@@ -94,6 +95,7 @@ export function alpaca(
     for (const b of books.values()) b.send({ status });
   }
   function connect() {
+    streamQuotes.clear();
     const ws = (socket = dial());
     let alive = true,
       subscribed = false,
@@ -176,6 +178,11 @@ export function alpaca(
             continue;
           }
           const update = event(m);
+          if (update.quote) {
+            const prior = streamQuotes.get(m.S);
+            if (!prior || prior.at <= update.quote.at)
+              streamQuotes.set(m.S, update.quote);
+          }
           if (b.loading && update.bars)
             b.duringRefresh = mergeBars(b.duringRefresh, update.bars);
           b.apply(update);
@@ -270,6 +277,18 @@ export function alpaca(
     }
   }
   return {
+    reference(t) {
+      const book = books.get(t)!;
+      return {
+        quote: streamQuotes.get(t) ?? null,
+        connected:
+          status === "streaming" && socket?.readyState === WebSocket.OPEN,
+        previous:
+          book.history === "ready" && Date.now() < book.next
+            ? book.data.previous
+            : null,
+      };
+    },
     close() {
       for (const b of books.values()) b.listeners.clear();
       shutdown.abort();

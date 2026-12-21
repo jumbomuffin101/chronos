@@ -47,6 +47,7 @@ test(
         env: {
           ...process.env,
           ALPACA_API_KEY_ID: "",
+          CHRONOS_PAPER_PATH: ":memory:",
           ALPACA_API_SECRET_KEY: "",
           CHRONOS_WEB_DIR: process.cwd(),
           CHRONOS_GATEWAY_PORT: String(gateway),
