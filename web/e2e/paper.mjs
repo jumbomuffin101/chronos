@@ -21,9 +21,10 @@ export async function paperFlow(browser, origin, gateway) {
   );
   const now = Date.parse("2026-12-21T18:00:00Z");
   let bid = 99.98,
+    age = 0,
     ask = 100,
     active = true;
-  const quote = () => ({ at: new Date(now).toISOString(), bid, ask });
+  const quote = () => ({ at: new Date(now - age).toISOString(), bid, ask });
   const subscribers = new Set();
   const provider = {
     reference() {
@@ -142,6 +143,35 @@ export async function paperFlow(browser, origin, gateway) {
     await wait(".feedback", "Paper fill");
     await wait(".account", "$99,000.00");
     await wait(".lots", "MSFT");
+    await wait(".quote-state", "1:00:00 PM EST");
+    const buttonTop = async () => (await button("Buy MSFT").boundingBox()).y;
+    age = -1200;
+    await wait(".quote-state", "Waiting for quote time");
+    assert.ok(await button("Buy MSFT").isDisabled());
+    const y = await buttonTop();
+    age = 10001;
+    await wait(".quote-state", "Quote expired");
+    await wait(".equity", "Valuation paused");
+    await wait(".account", "$99,000.00");
+    assert.equal(await buttonTop(), y);
+    assert.ok(await button("Buy MSFT").isDisabled());
+    assert.equal(
+      await page
+        .locator(".feedback")
+        .innerText()
+        .then((s) => s.includes("Stale quote")),
+      false,
+    );
+    if (shots) {
+      await mkdir(shots, { recursive: true });
+      await page.screenshot({
+        path: path.join(shots, "expired.png"),
+        fullPage: true,
+      });
+    }
+    age = 0;
+    await wait(".quote-state", "Eligible");
+    assert.ok(await button("Buy MSFT").isEnabled());
     active = false;
     await wait(".ticket", "Feed offline");
     assert.ok(await button("Buy MSFT").isDisabled());
@@ -170,6 +200,12 @@ export async function paperFlow(browser, origin, gateway) {
     await wait(".lots", "$30.00");
     await button("Activity").click();
     await wait(".holdings", "2 of 2");
+    await wait(".decision time", "1:00:00 PM EST");
+    if (shots)
+      await page.screenshot({
+        path: path.join(shots, "history.png"),
+        fullPage: true,
+      });
     assert.equal(await page.locator(".holdings details").count(), 2);
     await button("Open orders").click();
     await wait(".holdings", "No open orders");
