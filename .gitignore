@@ -69,3 +69,5 @@ Testing/
 .env
 .env.*
 !.env.example
+*.sqlite
+*.sqlite-*

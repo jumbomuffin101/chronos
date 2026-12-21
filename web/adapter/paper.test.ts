@@ -1,4 +1,8 @@
 import test from "node:test";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import type { AddressInfo } from "node:net";
+import { createAdapter } from "./server";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +20,91 @@ import {
 const now = Date.parse("2026-12-21T18:00:00Z");
 const quote = { at: new Date(now).toISOString(), ask: 100.125, bid: 100 };
 const buy = { ticker: "MSFT", id: "test-order", side: "buy", quantity: 10 };
+test(
+  "paper socket enforces selection, rejects cancels and reconciles a repeated request",
+  { timeout: 10000 },
+  async () => {
+    const account = new PaperAccount(
+      ":memory:",
+      () => ({ connected: true, quote }),
+      "Synthetic fixture",
+      () => now,
+    );
+    const origin = "http://127.0.0.1:3000";
+    const adapter = createAdapter(1, origin, undefined, undefined, account);
+    adapter.server.listen(0, "127.0.0.1");
+    await once(adapter.server, "listening");
+    const url =
+      "ws://127.0.0.1:" +
+      (adapter.server.address() as AddressInfo).port +
+      "/paper";
+    try {
+      await once(
+        new WebSocket(url, { origin: "http://localhost:3000" }),
+        "error",
+      );
+      for (let i = 0; i < 2; i++) {
+        const socket = new WebSocket(url, { origin });
+        await once(socket, "message");
+        const send = async (command: unknown) => {
+          socket.send(JSON.stringify(command));
+          const [raw] = await once(socket, "message");
+          return JSON.parse(raw.toString());
+        };
+        assert.ok((await send(buy)).error);
+        assert.ok((await send({ type: "cancel", id: buy.id })).error);
+        assert.equal((await send("MSFT")).ticker, "MSFT");
+        if (i)
+          assert.equal(
+            (await send({ lookup: buy.id })).result.status,
+            "filled",
+          );
+        const v = await send(buy);
+        assert.equal(v.result.status, "filled");
+        assert.equal(v.count, 1);
+        assert.equal(v.positions[0].ticker, "MSFT");
+        assert.equal(v.positions[0].quantity, 10);
+        socket.close();
+        await once(socket, "close");
+      }
+    } finally {
+      adapter.close();
+    }
+  },
+);
+test("mixed entries, next day valuation and cost conservation through liquidation", () => {
+  let time = now,
+    price = 100;
+  const a = new PaperAccount(
+    ":memory:",
+    () => ({
+      connected: true,
+      quote: { at: new Date(time).toISOString(), bid: price - 1, ask: price },
+      previous: 101,
+    }),
+    "Synthetic fixture",
+    () => time,
+  );
+  try {
+    a.submit({ ...buy, quantity: 2 });
+    price = 101;
+    a.submit({ ...buy, id: "second-buy", quantity: 1 });
+    assert.equal(usd(a.view("MSFT").positions[0].average), "$100.333333");
+    time += 86400000;
+    price = 105;
+    assert.equal(usd(a.view("MSFT").daily), "$9.00");
+    for (let i = 0; i < 3; i++)
+      a.submit({ ...buy, side: "sell", quantity: 1, id: "sale-part-" + i });
+    const result = a.view("MSFT");
+    assert.equal(result.positions.length, 0);
+    assert.equal(usd(result.realized), "$11.00");
+    assert.equal(usd(result.cash), "$100,011.00");
+    time = Date.parse("2026-12-25T18:00:00Z");
+    assert.equal(a.submit({ ...buy, id: "holiday1" }).message, "Market closed");
+  } finally {
+    a.close();
+  }
+});
 function path() {
   return join(mkdtempSync(join(tmpdir(), "chronos-paper-")), "fixture.sqlite");
 }

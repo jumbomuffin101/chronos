@@ -39,6 +39,31 @@ test("overview retains integer precision and handles empty sides", () => {
   assert.equal(format(null), "—");
   assert.equal(spread({ ...snapshot, bidQuantity: "0" }), null);
 });
+test("market remainder explains the actual fill and the cancelled balance", () => {
+  const state = reducer(
+    { ...initialState, orders: [{ ...order, orderType: "market" }] },
+    {
+      type: "message",
+      at: 0,
+      message: {
+        type: "order.report",
+        requestId: "1",
+        clientOrderId: "1",
+        sequence: "1",
+        commandSequence: "1",
+        internalOrderId: "1",
+        tradeId: "0",
+        symbol: 1,
+        kind: 5,
+        price: "0",
+        quantity: "0",
+        remaining: "3",
+      },
+    },
+  );
+  assert.match(state.notice, /2 units filled.*3 units were cancelled/);
+  assert.equal(state.orders[0].status, "remainder cancelled");
+});
 test("entry validation rejects invalid and overflowing values", () => {
   assert.equal(validateOrder("5", "10", "limit"), null);
   assert.ok(validateOrder("0", "10", "limit"));

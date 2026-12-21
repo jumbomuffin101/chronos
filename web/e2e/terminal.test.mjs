@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { paperFlow } from "./paper.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
@@ -99,6 +100,7 @@ test(
     });
     const browser = await chromium.launch({ headless: true });
     t.after(() => browser.close());
+    await paperFlow(browser, `http://127.0.0.1:${web}`, gateway);
     const a = await browser.newContext({
       viewport: { width: 1440, height: 900 },
     });
@@ -192,6 +194,8 @@ test(
       seller.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
       buyer.goto(`http://127.0.0.1:${web}`, { timeout: 120000 }),
     ]);
+    for (const page of [seller, buyer])
+      await page.getByRole("button", { name: "Exchange Simulation" }).click();
     await waitText(buyer.locator(".session-warning"), "Retrying connection");
     await buyer.evaluate(() => {
       sessionStorage.allowAdapter = "1";
@@ -236,9 +240,9 @@ test(
     await waitText(seller.locator(".stock-info"), "Quote stale");
     await waitText(seller.locator(".tape-row"), "SYNTHETIC FIXTURE");
     await seller.getByRole("button", { name: "15m", exact: true }).click();
-    await waitText(seller.locator(".ohlc"), "20:45:00");
+    await waitText(seller.locator(".ohlc"), "3:45:00 PM EST");
     await seller.getByRole("button", { name: "5m", exact: true }).click();
-    await waitText(seller.locator(".ohlc"), "20:55:00");
+    await waitText(seller.locator(".ohlc"), "3:55:00 PM EST");
     await seller.locator(".candles canvas").first().waitFor();
     assert.equal(await seller.locator(".symbol-chip").innerText(), "SYMBOL 1");
     assert.equal(

@@ -1,0 +1,664 @@
+/* Shared workspace surfaces */
+:root {
+  --bg: #060f12;
+  --panel: #0c191e;
+  --border: #213437;
+  --text: #e9f4f1;
+  --muted: #9aafae;
+  --green: #5bdfbe;
+  --red: #ff7896;
+}
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 20% 0%, #10393566, transparent 48%),
+    radial-gradient(ellipse at 100% 45%, #0e37364a, transparent 56%), #061013;
+  font:
+    14px/1.5 "Inter",
+    "Segoe UI",
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.terminal {
+  max-width: 1620px;
+  margin: auto;
+  padding: 0 clamp(14px, 3vw, 52px) 48px;
+}
+.mast,
+.word,
+.switcher,
+.mast button,
+.ticket-title,
+.pair,
+.seg,
+.execute,
+.subnav,
+.lots > div,
+.account span,
+.shortcuts,
+.amount {
+  display: flex;
+  align-items: center;
+}
+.mast {
+  gap: clamp(22px, 4vw, 70px);
+  min-height: 86px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 23px;
+}
+.word {
+  font-weight: 650;
+  font-size: 24px;
+  letter-spacing: -0.9px;
+  gap: 9px;
+}
+.word svg {
+  color: #5ce4c3;
+}
+.switcher,
+.seg {
+  padding: 4px;
+  gap: 4px;
+  border-radius: 14px;
+  background: #061114a8;
+  border: 1px solid #1f3437;
+}
+.mast button,
+.seg button {
+  justify-content: center;
+  gap: 9px;
+  padding: 10px 17px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #aec2bf;
+  font-weight: 550;
+}
+.switcher [aria-pressed="true"],
+.seg [aria-pressed="true"],
+.stocks button[aria-pressed="true"] {
+  background: linear-gradient(115deg, #0c292b, #15524d 75%, #227769);
+  border-color: #37766b;
+  color: #effffb;
+  box-shadow: inset 0 1px 6px #60f8ce19;
+}
+.mode-label {
+  margin-left: auto;
+  color: #bdd2cd;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.mode-label:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 2px solid #70d6bd;
+  border-radius: 50%;
+}
+button {
+  transition:
+    background 0.16s,
+    color 0.16s,
+    border-color 0.16s,
+    filter 0.16s;
+}
+button:enabled:hover {
+  filter: brightness(1.18);
+  color: white;
+  background-color: #1d3e40;
+}
+button:disabled {
+  opacity: 0.62;
+}
+.panel,
+.account,
+.overview,
+.topbar {
+  border-radius: 19px;
+  background: linear-gradient(130deg, #0d1c20, #0a161b 68%, #102123);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 40px #00000013;
+}
+.account {
+  display: grid;
+  grid-template-columns: 1.45fr repeat(4, 1fr);
+  align-items: center;
+  padding: 20px 0;
+  margin-bottom: 20px;
+  background:
+    radial-gradient(ellipse at 4% 55%, #14514955, transparent 42%),
+    linear-gradient(110deg, #0c1e21, #0a171b);
+}
+.account > div {
+  padding: 4px clamp(15px, 2vw, 34px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account > div + div {
+  border-left: 1px solid #26393d;
+}
+.account span,
+.lots span,
+.pair,
+.ticket label {
+  color: #acbfbd;
+  gap: 8px;
+  font-size: 14px;
+}
+.account strong {
+  display: block;
+  font-size: clamp(17px, 1.55vw, 24px);
+  font-weight: 550;
+  letter-spacing: -0.4px;
+  margin-top: 5px;
+}
+.equity strong {
+  font-size: clamp(24px, 2.18vw, 34px);
+  letter-spacing: -1px;
+  line-height: 1.26;
+}
+.equity small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.equity .buy,
+.lots .buy {
+  color: var(--green);
+}
+.equity .sell,
+.lots .sell {
+  color: var(--red);
+}
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 404px);
+  gap: 20px;
+  align-items: start;
+}
+.desk > .stocks {
+  grid-area: 1/1;
+}
+.ticket {
+  grid-area: 1/2;
+  padding: clamp(18px, 1.65vw, 28px);
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+.panel-head {
+  padding: 18px 22px;
+  border-color: var(--border);
+}
+.panel-head h2,
+.ticket h2 {
+  font-size: 17px;
+  letter-spacing: -0.25px;
+  font-weight: 600;
+  margin: 0;
+}
+.panel-head p,
+.entry p,
+.availability,
+.panel-foot,
+.entry label,
+.symbol-form label,
+.overview label,
+.overview small,
+.trade-row,
+.top-meta,
+.reports,
+.notice,
+.chart-note,
+.table-empty,
+.scroll-hint,
+.orders-panel table,
+.orders-panel td,
+.orders-panel th {
+  font-size: 13px;
+  color: #a4b9b7;
+}
+.orders-panel td,
+.trade-row {
+  color: #dce9e7;
+}
+.stocks small,
+.stocks .panel-head p {
+  font-size: 12px;
+  color: #a6bdbb;
+}
+.stocks h2 small,
+.ticket-title span,
+.subnav small {
+  font-size: 12px;
+  color: #88e3cf;
+  background: #10332f;
+  border-radius: 7px;
+  padding: 4px 8px;
+  letter-spacing: 0.2px;
+  margin-left: 6px;
+}
+.stocks .panel-head {
+  gap: 14px;
+}
+.stocks input,
+.stocks button,
+.shortcuts button,
+.entry input,
+.entry select,
+.symbol-form input,
+.symbol-form button,
+.recovery input {
+  border-radius: 9px;
+  border: 1px solid #294044;
+  background: #0d2024;
+  padding: 8px 11px;
+  font-size: 13px;
+  color: #d1e1df;
+}
+.stocks input {
+  width: 94px;
+  background: #071417;
+}
+.stocks input::placeholder {
+  color: #97afad;
+}
+.tape-row,
+.stock-info,
+.stock-note,
+.ohlc {
+  padding: 12px 22px;
+}
+.tape-row {
+  padding-top: 18px;
+  gap: 12px;
+}
+.tape-row strong {
+  font-size: 20px;
+  font-weight: 550;
+}
+.tape-row b {
+  line-height: 1.18;
+  font-family: inherit;
+  font-size: 30px;
+  letter-spacing: -0.8px;
+}
+.tape-row [role="status"] {
+  font-size: 12px;
+  letter-spacing: 0.35px;
+}
+.stock-info {
+  padding-top: 2px;
+  color: #adbfbd;
+}
+.stock-info b {
+  color: #eff8f5;
+  font-weight: 550;
+}
+.ohlc {
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 13px;
+  color: #acc1bf;
+  background: none;
+  border-color: var(--border);
+}
+.candles {
+  height: clamp(290px, 34vh, 440px);
+  margin: 0 13px;
+}
+.stock-note {
+  line-height: 1.65;
+  padding-bottom: 16px;
+}
+.ticket-title,
+.pair {
+  justify-content: space-between;
+}
+.seg button,
+.shortcuts button {
+  flex: 1;
+}
+.seg .sell[aria-pressed="true"] {
+  background: linear-gradient(115deg, #421e2c, #85364e);
+  border-color: #b75671;
+}
+.pair b,
+.pair strong {
+  color: #f1faf8;
+  font-weight: 550;
+}
+.amount {
+  margin-top: 8px;
+  padding: 10px 15px;
+  border: 1px solid #32494d;
+  border-radius: 11px;
+  background: #061114;
+}
+.amount:focus-within {
+  border-color: #5bdfbe;
+}
+.amount input {
+  min-width: 0;
+  width: 100%;
+  color: white;
+  font-size: 20px;
+}
+.shortcuts {
+  gap: 9px;
+}
+.estimate {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.estimate strong {
+  font-size: 20px;
+}
+.execute,
+.entry .submit {
+  justify-content: center;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 14px;
+  font-weight: 650;
+  font-size: 16px;
+  background: linear-gradient(104deg, #58d6b4, #89edcf);
+  color: #04241f;
+}
+.execute.sell {
+  background: #ff88a1;
+  color: #340915;
+}
+.execute:enabled:hover {
+  color: #041917;
+}
+.ticket p,
+.feedback {
+  font-size: 13px;
+  color: #a1b8b5;
+  line-height: 1.65;
+}
+.ticket p {
+  margin-top: auto;
+}
+.feedback {
+  color: #d8f4eb;
+  overflow-wrap: anywhere;
+}
+.holdings {
+  grid-column: 1/-1;
+}
+.subnav {
+  border-bottom: 1px solid var(--border);
+  padding: 0 22px;
+  gap: 25px;
+}
+.subnav button {
+  color: #a5bab8;
+  padding: 17px 0;
+  border-bottom: 2px solid transparent;
+}
+.subnav [aria-pressed="true"] {
+  color: white;
+  border-color: #53d9b6;
+}
+.holdings p,
+.holdings details,
+.lots > div {
+  padding: 19px 23px;
+}
+.holdings details {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.holdings summary {
+  cursor: pointer;
+}
+.lots > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14px;
+}
+.lots strong {
+  display: block;
+  font-weight: 500;
+  color: #f0faf9;
+}
+
+.topbar {
+  justify-content: center;
+  margin-top: 0;
+  padding: 12px;
+}
+.workspace {
+  padding: 20px 0;
+}
+.simulation .grid {
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 400px);
+}
+.simulation .panel .panel {
+  border: none;
+}
+.simulation .panel-head {
+  flex-wrap: wrap;
+}
+.simulation .entry input,
+.simulation .entry select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.book-row,
+.trade-row,
+.overview > div,
+.pair,
+.lots span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.book-row > *,
+.trade-row > *,
+.market-grid > * {
+  min-width: 0;
+}
+.recovery,
+.session-warning {
+  border-radius: 12px;
+}
+@media (max-width: 1040px) {
+  .mode-label {
+    display: none;
+  }
+  .mast {
+    justify-content: space-between;
+  }
+  .account {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .equity {
+    grid-column: 1/-1;
+    margin-bottom: 12px;
+  }
+  .account > div:nth-child(2) {
+    border: none;
+  }
+  .desk {
+    grid-template-columns: minmax(0, 1fr) 295px;
+    gap: 12px;
+  }
+}
+@media (max-width: 820px) {
+  .desk,
+  .simulation .grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .desk > .ticket {
+    min-height: 0;
+  }
+  .simulation .entry {
+    order: -1;
+  }
+  .account {
+    grid-template-columns: 1fr 1fr;
+    padding: 12px 0;
+    row-gap: 10px;
+  }
+  .account > div:nth-child(4) {
+    border: none;
+  }
+  .lots > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lots b {
+    grid-column: 1/-1;
+  }
+  .mast {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 15px 0;
+    margin-bottom: 14px;
+  }
+  .mast button {
+    padding: 10px 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 600px) {
+  .switcher {
+    width: 100%;
+  }
+  .mast button {
+    flex: auto;
+    gap: 4px;
+  }
+  .mast button svg {
+    display: none;
+  }
+  .mast .word {
+    font-size: 21px;
+  }
+  .mast .word svg {
+    width: 30px;
+    height: 30px;
+  }
+  .panel-head,
+  .stock-info,
+  .tape-row,
+  .ohlc,
+  .stock-note,
+  .subnav {
+    padding-left: 15px;
+    padding-right: 15px;
+  }
+  .stocks form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .stocks input {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .stock-info .intervals {
+    width: 100%;
+  }
+  .intervals button {
+    flex: 1;
+  }
+  .tape-row [role="status"] {
+    margin: 0;
+  }
+  .candles {
+    height: 252px;
+    margin: 0 5px;
+  }
+  .subnav {
+    gap: 14px;
+    font-size: 13px;
+  }
+  .lots > div {
+    padding: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+.entry .submit.sell-button {
+  background: linear-gradient(100deg, #ff7b94, #ffa4af);
+  color: #340915;
+}
+.orders-panel .link-button {
+  border: 1px solid #914857;
+  border-radius: 9px;
+  color: #ff9eb4;
+  font-size: 14px;
+  padding: 8px 14px;
+}
+.orders-panel td.buy {
+  color: var(--green);
+}
+.orders-panel td.sell {
+  color: var(--red);
+}
+.mobile-jumps {
+  display: none;
+}
+.account .equity {
+  position: relative;
+}
+.stocks .tape-row b {
+  font-family: inherit;
+  font-size: 30px;
+  font-weight: 550;
+}
+.stocks .ohlc {
+  font-family: inherit;
+  font-size: 13px;
+  color: #a9c0bc;
+}
+.simulation .top-meta {
+  letter-spacing: 0.02em;
+  gap: 14px;
+  font-size: 12px;
+}
+.simulation .workspace-title h1 {
+  margin-top: 0;
+}
+.simulation .workspace-title p {
+  font-size: 13px;
+  color: #a6bdbb;
+}
+.simulation .sim-title {
+  font-size: 14px;
+}
+.subnav button:hover {
+  border-radius: 7px 7px 0 0;
+}
+.ticket,
+.holdings {
+  scroll-margin-top: 12px;
+}
+@media (max-width: 820px) {
+  .mobile-jumps {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .mobile-jumps a {
+    flex: 1;
+    text-align: center;
+    padding: 11px;
+    background: #11282a;
+    color: #8ce9d2;
+    border-radius: 11px;
+    border: 1px solid #24504b;
+  }
+}

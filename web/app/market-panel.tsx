@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { UTCTimestamp } from "lightweight-charts";
+import type { UTCTimestamp, Time } from "lightweight-charts";
+import { eastern } from "../adapter/paper-model";
 import {
   groupBars,
   mergeBars,
@@ -20,8 +21,7 @@ const money = (n?: number | null) =>
         minimumFractionDigits: 2,
         maximumFractionDigits: 6,
       });
-const utc = (at?: string) =>
-  at ? at.slice(0, 19).replace("T", " ") + " UTC" : "—";
+const when = (at?: string) => (at ? eastern(at) : "—");
 function Candles({ bars }: { bars: Candle[] }) {
   const host = useRef<HTMLDivElement>(null);
   const paint = useRef<(bars: Candle[]) => void>(() => {});
@@ -39,18 +39,30 @@ function Candles({ bars }: { bars: Candle[] }) {
         const chart = createChart(el, {
           autoSize: true,
           layout: {
-            background: { type: ColorType.Solid, color: "#101923" },
+            background: { type: ColorType.Solid, color: "transparent" },
             textColor: "#a4b6c3",
           },
           grid: {
-            vertLines: { color: "#192632" },
-            horzLines: { color: "#22303d" },
+            vertLines: { color: "#87b2ab09" },
+            horzLines: { color: "#87b2ab15" },
           },
-          timeScale: { timeVisible: true, borderColor: "#30414d" },
+          localization: {
+            timeFormatter: (time: Time) => eastern(Number(time) * 1000),
+          },
+          crosshair: {
+            vertLine: { color: "#55c8b8", labelBackgroundColor: "#195950" },
+            horzLine: { color: "#55c8b8", labelBackgroundColor: "#195950" },
+          },
+          timeScale: {
+            timeVisible: true,
+            borderColor: "#233a3c",
+            tickMarkFormatter: (time: Time) =>
+              eastern(Number(time) * 1000, true),
+          },
           rightPriceScale: { borderColor: "#30414d" },
         });
-        const upColor = "#68d5b1",
-          downColor = "#ee858e";
+        const upColor = "#49d7bb",
+          downColor = "#fa587d";
         const series = chart.addSeries(CandlestickSeries, {
           upColor,
           downColor,
@@ -107,14 +119,14 @@ function Candles({ bars }: { bars: Candle[] }) {
       className="candles"
       ref={host}
       role="region"
-      aria-label="IEX OHLC candles and share volume in UTC"
+      aria-label="IEX OHLC candles and share volume in Eastern time"
     />
   );
 }
-function Tape({ ticker }: { ticker: Ticker }) {
+function Tape({ ticker, paper }: { ticker: Ticker; paper: boolean }) {
   const [feed, setFeed] = useState<Update>({ status: "connecting" });
   const [now, setNow] = useState(0);
-  const [interval, setIntervalMinutes] = useState<1 | 5 | 15>(5);
+  const [interval, setIntervalMinutes] = useState<1 | 5 | 15>(paper ? 1 : 5);
   useEffect(() => {
     let disposed = false,
       timer: ReturnType<typeof setTimeout>,
@@ -186,7 +198,9 @@ function Tape({ ticker }: { ticker: Ticker }) {
           role="status"
         >
           {feed.fixture
-            ? "SYNTHETIC FIXTURE · OFFLINE"
+            ? paper
+              ? "SYNTHETIC FIXTURE · REPLAY"
+              : "SYNTHETIC FIXTURE · OFFLINE"
             : unavailable
               ? "Market data not connected"
               : "IEX · " + feed.status?.toUpperCase()}
@@ -195,7 +209,9 @@ function Tape({ ticker }: { ticker: Ticker }) {
       {unavailable ? (
         <p className="stock-note">
           Set both Alpaca keys in the root .env and restart the launcher.
-          Simulated orders work independently.
+          {paper
+            ? "Paper orders require a current IEX quote. Exchange Simulation works independently."
+            : "Simulated orders work independently."}
         </p>
       ) : (
         <>
@@ -203,16 +219,18 @@ function Tape({ ticker }: { ticker: Ticker }) {
             <div>
               Bid <b>{money(quote?.bid)}</b> Ask <b>{money(quote?.ask)}</b>
               <small>
-                {utc(quote?.at)}{" "}
-                {(!fresh || stale(quote?.at, now)) &&
+                {when(quote?.at)}{" "}
+                {!(paper && feed.fixture) &&
+                  (!fresh || stale(quote?.at, now)) &&
                   " · Quote stale or unavailable"}
               </small>
             </div>
             <div>
               Last trade <b>{money(trade?.price)}</b> × {trade?.size ?? "—"}
               <small>
-                {utc(trade?.at)}{" "}
-                {(!fresh || stale(trade?.at, now)) &&
+                {when(trade?.at)}{" "}
+                {!(paper && feed.fixture) &&
+                  (!fresh || stale(trade?.at, now)) &&
                   " · Trade stale or unavailable"}
               </small>
             </div>
@@ -234,13 +252,13 @@ function Tape({ ticker }: { ticker: Ticker }) {
           {last ? (
             <>
               <div className="ohlc">
-                {utc(new Date(last.time * 1000).toISOString())} · O{" "}
+                {when(new Date(last.time * 1000).toISOString())} · O{" "}
                 {money(last.open)} H {money(last.high)} L {money(last.low)} C{" "}
                 {money(last.close)} · Vol {last.volume.toLocaleString("en-US")}
               </div>
               <Candles key={interval} bars={bars} />
               <p className="stock-note">
-                IEX minute bars · USD · volume in shares · intervals may be
+                ET · IEX only · USD · volume in shares · intervals may be
                 partial ·{" "}
                 <a
                   href="https://www.tradingview.com/"
@@ -261,18 +279,27 @@ function Tape({ ticker }: { ticker: Ticker }) {
     </>
   );
 }
-export default function MarketPanel() {
-  const [ticker, setTicker] = useState<Ticker>("AAPL"),
+export default function MarketPanel({
+  selected,
+  choose,
+}: { selected?: Ticker; choose?: (t: Ticker) => void } = {}) {
+  const [local, setLocal] = useState<Ticker>("AAPL"),
     [search, setSearch] = useState("");
+  const ticker = selected ?? local,
+    setTicker = choose ?? setLocal;
   const options = tickers.filter((t) => t.includes(search.toUpperCase()));
   return (
     <section className="panel stocks" aria-label="External market research">
       <div className="panel-head">
         <div>
-          <h2>REAL MARKET DATA · Alpaca IEX</h2>
+          <h2>
+            {selected ? "Market overview" : "Market research"}{" "}
+            <small>Alpaca IEX</small>
+          </h2>
           <p>
-            Research only. Tickers never change the simulated symbol or order
-            price.
+            {selected
+              ? "US equities · IEX only, not consolidated · ET"
+              : "Research only. The numeric simulation symbol stays independent."}
           </p>
         </div>
         <form
@@ -290,7 +317,7 @@ export default function MarketPanel() {
         >
           <input
             aria-label="Search ticker"
-            placeholder="Find ticker"
+            placeholder="Search"
             type="search"
             maxLength={5}
             value={search}
@@ -312,7 +339,7 @@ export default function MarketPanel() {
           {!options.length && <span>No match</span>}
         </form>
       </div>
-      <Tape key={ticker} ticker={ticker} />
+      <Tape key={ticker} ticker={ticker} paper={!!selected} />
     </section>
   );
 }
