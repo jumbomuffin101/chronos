@@ -10,21 +10,30 @@ const parts = new Intl.DateTimeFormat("sv-SE", {
   hourCycle: "h23",
 });
 export const day = (ms: number) => parts.format(ms).slice(0, 10);
-export function eastern(time: string | number, short = false) {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    ...(short
-      ? {}
-      : {
-          month: "short",
-          day: "numeric",
-          second: "2-digit",
-          timeZoneName: "short",
-        }),
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).format(new Date(time));
+// Use one zoned 24-hour source for both the displayed hour and meridiem.
+const display = new Intl.DateTimeFormat("en-US", {
+  timeZone: zone,
+  hourCycle: "h23",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZoneName: "short",
+});
+export function eastern(
+  time: string | number,
+  short = false,
+  seconds = !short,
+) {
+  const date = new Date(time);
+  if (!Number.isFinite(date.valueOf())) return "—";
+  const p = Object.fromEntries(
+    display.formatToParts(date).map(({ type, value }) => [type, value]),
+  );
+  const h = Number(p.hour);
+  const clock = `${h % 12 || 12}:${p.minute}${seconds ? ":" + p.second : ""} ${h < 12 ? "AM" : "PM"}`;
+  return short ? clock : `${p.month} ${p.day}, ${clock} ${p.timeZoneName}`;
 }
 // NYSE published core calendar. Refuse dates beyond this reviewed schedule.
 const holidays = new Set(
@@ -115,6 +124,16 @@ export function reason(ref: Reference, now: number) {
     return "Invalid spread";
   return "";
 }
+// Decision strings are replayed byte for byte. Refine only the view.
+export function referenceStatus(ref: Reference, now: number) {
+  const blocked = reason(ref, now);
+  if (blocked !== "Stale quote") return blocked;
+  const time = Date.parse(ref.quote!.at);
+  if (!Number.isFinite(time)) return "Invalid timestamp";
+  if (time > now) return "Waiting for quote time";
+  if (!regular(time)) return "Outside regular hours";
+  return "Quote expired";
+}
 export type Decision = Request & {
   source: "Alpaca IEX" | "Synthetic fixture";
   at: number;
@@ -142,6 +161,7 @@ export type Portfolio = {
   count: number;
 };
 export type PaperView = Portfolio & {
+  lastValidAt: string | null;
   ticker: Ticker;
   quote: Quote | null;
   reason: string;

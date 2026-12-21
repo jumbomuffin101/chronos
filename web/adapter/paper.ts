@@ -7,6 +7,7 @@ import {
   micros,
   parseOrder,
   reason,
+  referenceStatus,
   type Decision,
   type Request,
   type Portfolio,
@@ -87,6 +88,7 @@ export class PaperAccount {
   private db: DatabaseSync;
   private state = empty();
   private events = new Map<string, Decision>();
+  private lastValid = new Map<Ticker, string>();
   private recent: Decision[] = [];
   private failed = false;
   private startDay = "";
@@ -211,7 +213,7 @@ export class PaperAccount {
         before = opening.lots.get(symbol);
       if (!lot && !before) continue;
       const ref = this.reference(symbol),
-        why = reason(ref, now);
+        why = referenceStatus(ref, now);
       if (before) {
         const prev = micros(ref.previous ?? null);
         if (!prev || why) daily = false;
@@ -235,8 +237,11 @@ export class PaperAccount {
       });
     }
     const ref = this.reference(ticker);
+    const blocked = referenceStatus(ref, now);
+    if (!blocked && ref.quote) this.lastValid.set(ticker, ref.quote.at);
     return {
       ticker,
+      lastValidAt: this.lastValid.get(ticker) ?? null,
       source: this.source,
       cash: String(cash),
       realized: String(realized),
@@ -247,7 +252,7 @@ export class PaperAccount {
       history: this.recent,
       count: this.events.size,
       quote: ref.quote,
-      reason: reason(ref, now),
+      reason: blocked,
     };
   }
   close() {
