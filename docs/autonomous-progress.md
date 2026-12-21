@@ -1,8 +1,19 @@
 # Chronos execution ledger
 
-## v1.2 in progress
+## 2026-12-21 · v1.2 PASS for local testing
 
 [Plan](../.agent/v1.2.md). The C++ book requires a counterparty. Preserve it for Exchange Simulation. Paper mode uses the same local origin boundary and provider with separate command IDs, risk checks, decisions and restart records. Never assign an IEX quote a book order ID or v4 storage guarantee.
+
+Clean starting point 87166fae6b2c2734c9d8667290b930aea6a4478b. Local branch codex/chronos-v1.2-paper. Explicit permission for named staging and local commits only. M1–4 account and provider checkpoint b96030877b13a7312542b7cd33633820a8e8c1cb. M5–6 UI and browser checkpoint ad912b13dddf6479db9715bafcec6bb10381bcc3. [Account policy, screenshots and limits](paper-trading.md).
+
+M7 evidence under ignored build/v12-check. Disposable WSL Linux archive plus working web files, Node 22.22.3, npm ci and Chromium. Compared changed web files to the validation copy byte for byte. Native sources, tests, launcher and contracts unchanged.
+
+- CMake debug, release and sanitizers with storage ON using the existing GoogleTest source and fresh builds. CTest 391/391 each including 19 DurableGateway cases per preset. Release focused PosixAuthority 12/12. No sanitizer diagnostics observed. Independent python3 scripts/check_durable_gateway.py against all three reached LSN 27, high-water 2, one trade, identical final state 9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702.
+- Focused paper tests 4/4 initially. Final matrix2 passed typecheck, lint, format:check, npm test 36/36, production build, static bundle synthetic-key scan, test:e2e 5/5 and test:recovery 1/1 with two independent runs agreeing to LSN 44, high-water 3 and state f1261020b7aea6171793a77d463eda068c934bd47e9e4ffccdb17f31d5813b53. No skipped web tests. Early ui1 typecheck found implicit chart time types, then matrix reported a second formatting pass needed in paper.mjs. Fixed and reran. No relaxed checks.
+- Browser fixtures confirmed two paper decisions across refresh and adapter restart with $99,420 cash, six MSFT shares, $20 realized and $30 unrealized. Checked quote loss, cash and quantity feedback, duplicate lookup, cancellation rejection, original C++ trades and risk rejection. Reviewed Playwright desktop, tablet and phone captures, added mobile navigation and refined chart and order states. Axe checks passed on the tested mobile views.
+- Read-only authenticated probe saw MSFT subscription, bars, quotes and trades. The actual WSL bash scripts/chronos-local.sh run with CHRONOS_PAPER_PATH=:memory: used the existing private configuration, with no credentials or quotes recorded. Chromium confirmed a live-reference simulated MSFT buy and sale, then placed and cancelled an independent resting C++ order. Both HTTP services ready, SIGINT released 8088, 8090 and 3000. See live12. No persistent user trades or brokerage orders.
+
+Next command for local use is `bash scripts/chronos-local.sh`. Regular-session calendar coverage is 2026–2028. SQLite paper storage is experimental, separate from v4. No hosted CI, publication, merge, deployment or new release safety approval is implied.
 
 ## 2026-12-20 · v1.1 · local tests PASS · authenticated IEX unverified
 

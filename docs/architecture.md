@@ -1,5 +1,9 @@
 # Architecture
 
+## Paper account boundary
+
+The v1.2 adapter owns a [separate cash account](paper-trading.md). A browser connects to /paper for ticker selection, decisions and portfolio views. The adapter reads its authenticated IEX stream synchronously, validates the order against local cash and holdings, stores a decision, installs the computed state and responds. Paper records share the exchange concepts of command identity, integer validation, risk rejection and private reporting. They have their own identifier space and SQLite database. The C++ matcher needs actual resting orders and cannot interpret an IEX observation as liquidity. Switching views leaves existing exchange sessions intact. Experimental v4 runs only the exchange workflow.
+
 ## Loopback trading
 
 The default v3 gateway owns a volatile exchange. Each browser WebSocket creates two

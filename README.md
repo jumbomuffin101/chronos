@@ -5,9 +5,11 @@ It matches limit and market orders, checks account risk and publishes
 private execution reports and public best-book updates. It handles no
 real financial transactions.
 
-**Local terminal v1.1** adds optional read-only Alpaca IEX research.
+**Local terminal v1.2** separates a $100,000 paper account using Alpaca IEX reference quotes from the original C++ Exchange Simulation.
 From Linux or WSL run `bash scripts/chronos-local.sh` and open the printed
-127.0.0.1 URL. [Setup, market data and troubleshooting](docs/local-terminal.md)
+127.0.0.1 URL. [Setup and troubleshooting](docs/local-terminal.md) · [Paper fill rules and account storage](docs/paper-trading.md)
+
+![Local paper account with controlled fixture prices](docs/terminal-v12/paper-1440.png)
 
 [Watch a restart](docs/recovery-demo/recovery.webm) ·
 [Run the recovery demo](docs/recovery-demo/README.md) ·

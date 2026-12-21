@@ -21,3 +21,7 @@ Power-loss certification, distributed consensus, public network deployment and r
 2. Isolate a bounded read-only Alpaca IEX provider from the existing v3 and v4 protocols. Verify synthetic authentication, limits, stream recovery, history and missing-key behavior.
 3. Validate searchable research, interval charts and unchanged simulation identity alongside real C++ order flow in Chromium. Repeat native storage, sanitizer and durable restart checks.
 4. Keep [local setup and limitations](local-terminal.md) and the [ledger](autonomous-progress.md) current. Track authenticated IEX verification separately from fixture coverage. No publication or deployment is part of this work.
+
+## Post-release v1.2 · Paper Trading and Exchange Simulation
+
+See the [execution plan](../.agent/v1.2.md), [paper policy](paper-trading.md) and [local evidence](autonomous-progress.md). Check deterministic quote decisions, account replay, cash and position conservation, ET session boundaries, mode isolation, desktop/mobile usability and original native and recovery suites. Release and deployment remain out of scope.
