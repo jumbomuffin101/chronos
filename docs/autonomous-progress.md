@@ -1,5 +1,18 @@
 # Chronos execution ledger
 
+## 2026-12-21 · v1.2 stabilization checkpoint
+
+Local commits on `codex/chronos-v1.2-paper` from `a5287d74220eb7f6d1ec295bf7808628f1b7261f`
+
+- `1ecc8e37b5f6d72fa07af4562cffae717bfe3cfb` — quote status and Eastern formatting
+- `55ee55b6496a3b72506258000fea9ed176ac0240` — terminal and chart presentation
+- `92a9efa0b1620edb652a1c052df2580f9688ee2a` — freshness, time and browser regressions
+- `3b377fbcf4de82c8880c24de0021872a830c6894` — stabilization report, captures and design-only handoff
+
+Precommit rerun against matching sources in WSL passed all 391 tests in each storage-enabled preset. All three independent gateway clients reached LSN 27 and high-water 2 with identical state. Typecheck, lint, formatting, production build and bundle marker scan passed. Web 38/38, E2E 5/5 and recovery 1/1 passed without skips. Both recovery runs reached LSN 44 and high-water 3 with matching state. Local logs under `build/v12-stability/` include `check-debug.N5vYsZ`, `check-release.C3nCfs`, `check-sanitizers.E7eOS8` and `checkpoint.BEuoJ1`. Tests reject future quotes even one millisecond ahead and expired quotes at 10,001 ms. A skewed adapter clock can still interrupt eligibility. Authentication implementation awaits architectural approval.
+
+[Plan](../.agent/v1.2-stabilization.md). Started clean at a5287d7. [Stabilization review and screenshots](v1.2-stabilization.md). Sampled 88 future-time transitions across three IEX symbols and zero expiries in 65 seconds. Separated clock skew from genuine expiry without changing the ten-second decision rule. Verified Eastern display, account persistence and exchange behavior. PosixAuthority 12/12, Debug, Release and sanitizers 391/391 each, three independent clients, web 38/38, E2E 5/5, recovery 1/1. Local working tree only. Next decision is [v1.3 architecture approval](v1.3-authentication-proposal.md).
+
 ## 2026-12-21 · v1.2 PASS for local testing
 
 [Plan](../.agent/v1.2.md). The C++ book requires a counterparty. Preserve it for Exchange Simulation. Paper mode uses the same local origin boundary and provider with separate command IDs, risk checks, decisions and restart records. Never assign an IEX quote a book order ID or v4 storage guarantee.
