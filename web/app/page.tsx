@@ -2,6 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ServerMessage } from "../adapter/messages";
 import PriceChart from "./price-chart";
+import { eastern } from "../adapter/paper-model";
 import MarketPanel from "./market-panel";
 import PaperTerminal, { Icon } from "./paper-terminal";
 import {
@@ -481,7 +482,7 @@ export default function Home() {
                     <>
                       <PriceChart trades={state.trades} />
                       <p className="chart-note">
-                        Observed time in UTC · volume per second · values beyond
+                        Observed time in ET · volume per second · values beyond
                         chart precision omitted
                       </p>
                     </>
@@ -550,7 +551,7 @@ export default function Home() {
                   </div>
                   <div className="trade-table">
                     <div className="trade-row headings">
-                      <span>TIME</span>
+                      <span>TIME · ET</span>
                       <span>PRICE</span>
                       <span>QTY</span>
                       <span>SEQ</span>
@@ -558,7 +559,9 @@ export default function Home() {
                     {state.trades.length ? (
                       state.trades.slice(0, 30).map((t) => (
                         <div className="trade-row" key={t.sequence}>
-                          <span>{new Date(t.time).toLocaleTimeString()}</span>
+                          <span title={eastern(t.time)}>
+                            {eastern(t.time, true, true)}
+                          </span>
                           <span>{format(t.price)}</span>
                           <span>{format(t.quantity)}</span>
                           <span>{format(t.sequence)}</span>

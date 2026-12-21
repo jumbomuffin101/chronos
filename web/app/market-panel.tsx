@@ -54,6 +54,7 @@ function Candles({ bars }: { bars: Candle[] }) {
             horzLine: { color: "#55c8b8", labelBackgroundColor: "#195950" },
           },
           timeScale: {
+            lockVisibleTimeRangeOnResize: true,
             timeVisible: true,
             borderColor: "#233a3c",
             tickMarkFormatter: (time: Time) =>
@@ -96,7 +97,10 @@ function Candles({ bars }: { bars: Candle[] }) {
           );
           if (initial) {
             chart.timeScale().setVisibleLogicalRange({
-              from: Math.max(0, data.length - 85),
+              from: Math.max(
+                0,
+                data.length - Math.min(85, Math.floor(el.clientWidth / 9)),
+              ),
               to: data.length + 2,
             });
             initial = false;
@@ -226,7 +230,8 @@ function Tape({ ticker, paper }: { ticker: Ticker; paper: boolean }) {
               </small>
             </div>
             <div>
-              Last trade <b>{money(trade?.price)}</b> × {trade?.size ?? "—"}
+              Last trade <b>{money(trade?.price)}</b> ×{" "}
+              {trade?.size.toLocaleString("en-US") ?? "—"}
               <small>
                 {when(trade?.at)}{" "}
                 {!(paper && feed.fixture) &&
