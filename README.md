@@ -5,6 +5,8 @@ It matches limit and market orders, checks account risk and publishes
 private execution reports and public best-book updates. It handles no
 real financial transactions.
 
+**v1.3 local authentication preview** uses a separate HTTPS-only paper terminal, invitation-only accounts and isolated storage. Follow the [private terminal guide](docs/v1.3-local-auth.md). The original v1.2 launcher below remains a separate single-account simulator.
+
 **Local terminal v1.2** separates a $100,000 paper account using Alpaca IEX reference quotes from the original C++ Exchange Simulation.
 From Linux or WSL run `bash scripts/chronos-local.sh` and open the printed
 127.0.0.1 URL. [Setup and troubleshooting](docs/local-terminal.md) · [Paper fill rules and account storage](docs/paper-trading.md)
