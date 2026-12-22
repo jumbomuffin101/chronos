@@ -33,7 +33,7 @@ async function start() {
       [busy, setBusy] = useState(false);
     return (
       <form
-        className="ticket entry"
+        className="auth-card"
         onSubmit={async (e) => {
           e.preventDefault();
           const fields = Object.fromEntries(new FormData(e.currentTarget));
@@ -78,7 +78,12 @@ async function start() {
             </small>
             <label>
               Invitation code
-              <input name="invitation" autoComplete="off" required />
+              <input
+                type="password"
+                name="invitation"
+                autoComplete="off"
+                required
+              />
             </label>
           </>
         )}
@@ -135,8 +140,10 @@ async function start() {
   root.render(
     <main className="terminal">
       <nav className="mast">
-        <strong>Chronos</strong>
-        <span>Paper Trading · {name}</span>
+        <strong className="word">Chronos</strong>
+        <span>
+          Paper Trading · <span className="identity-name">{name}</span>
+        </span>
         <button onClick={logout}>Sign out</button>
       </nav>
       <Connection.Provider value={connection}>
