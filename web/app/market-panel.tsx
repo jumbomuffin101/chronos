@@ -1,4 +1,5 @@
 "use client";
+import { useConnection } from "./connection-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UTCTimestamp, Time } from "lightweight-charts";
 import { eastern } from "../adapter/paper-model";
@@ -128,6 +129,7 @@ function Candles({ bars }: { bars: Candle[] }) {
   );
 }
 function Tape({ ticker, paper }: { ticker: Ticker; paper: boolean }) {
+  const { connectSocket } = useConnection();
   const [feed, setFeed] = useState<Update>({ status: "connecting" });
   const [now, setNow] = useState(0);
   const [interval, setIntervalMinutes] = useState<1 | 5 | 15>(paper ? 1 : 5);
@@ -137,12 +139,17 @@ function Tape({ ticker, paper }: { ticker: Ticker; paper: boolean }) {
       ws: WebSocket,
       attempt = 0;
     const clock = setInterval(() => setNow(Date.now()), 2000);
-    function connect() {
-      const url = new URL(
-        process.env.NEXT_PUBLIC_ADAPTER_URL ?? "ws://127.0.0.1:8090/ws",
-      );
-      url.pathname = "/market";
-      ws = new WebSocket(url);
+    async function connect() {
+      try {
+        ws = await connectSocket("/market");
+      } catch {
+        if (!disposed) timer = setTimeout(connect, 3000);
+        return;
+      }
+      if (disposed) {
+        ws.close();
+        return;
+      }
       ws.onopen = () => {
         if (!disposed) ws.send(ticker);
       };
@@ -168,9 +175,9 @@ function Tape({ ticker, paper }: { ticker: Ticker; paper: boolean }) {
       disposed = true;
       clearInterval(clock);
       clearTimeout(timer);
-      ws.close();
+      ws?.close();
     };
-  }, [ticker]);
+  }, [ticker, connectSocket]);
   const bars = useMemo(
     () => groupBars(feed.bars ?? [], interval),
     [interval, feed.bars],

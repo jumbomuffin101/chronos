@@ -94,24 +94,33 @@ export class PaperAccount {
   private startDay = "";
   private opening = empty();
   constructor(
-    path: string,
+    path: string | { db: DatabaseSync; account: string },
     readonly reference: (t: Ticker) => Reference,
     readonly source: Decision["source"] = "Alpaca IEX",
     readonly clock = Date.now,
   ) {
-    const fresh = path === ":memory:" || !existsSync(path);
-    if (path !== ":memory:")
+    const scoped = typeof path !== "string";
+    const fresh = !scoped && (path === ":memory:" || !existsSync(path));
+    if (!scoped && path !== ":memory:")
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    this.db = new DatabaseSync(path);
+    this.db = scoped ? path.db : new DatabaseSync(path);
+    if (scoped) this.account = path.account;
     try {
-      this.db.exec("PRAGMA synchronous=FULL; PRAGMA busy_timeout=500;");
+      if (!scoped)
+        this.db.exec("PRAGMA synchronous=FULL; PRAGMA busy_timeout=500;");
       if (fresh)
         this.db.exec(
           "BEGIN IMMEDIATE; CREATE TABLE paper_v1(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, decision TEXT NOT NULL); COMMIT;",
         );
-      const rows = this.db
-        .prepare("SELECT * FROM paper_v1 ORDER BY seq LIMIT 10001")
-        .all();
+      const rows = scoped
+        ? this.db
+            .prepare(
+              "SELECT * FROM decisions WHERE account=? ORDER BY seq LIMIT 10001",
+            )
+            .all(path.account)
+        : this.db
+            .prepare("SELECT * FROM paper_v1 ORDER BY seq LIMIT 10001")
+            .all();
       for (const row of rows) {
         const d = JSON.parse(String(row.decision)) as Decision;
         const r = parseOrder({
@@ -138,7 +147,7 @@ export class PaperAccount {
         this.install(replay.next, replay.record);
       }
     } catch {
-      this.db.close();
+      this.close();
       throw Error("Paper ledger unavailable. Inspect local storage.");
     }
   }
@@ -154,8 +163,11 @@ export class PaperAccount {
   lookup(id: string) {
     return this.events.get(id);
   }
-  submit(value: unknown) {
+  private readonly account?: string;
+  submit(value: unknown, authorize?: () => string) {
     const order = parseOrder(value);
+    if (this.account !== undefined && authorize?.() !== this.account)
+      throw Error("Access denied");
     const old = this.events.get(order.id);
     if (old) {
       if (
@@ -170,9 +182,14 @@ export class PaperAccount {
       throw Error("Paper account locked");
     try {
       this.db.exec("BEGIN IMMEDIATE");
-      const last = this.db
-        .prepare("SELECT max(seq) AS seq FROM paper_v1")
-        .get();
+      if (this.account !== undefined && authorize?.() !== this.account)
+        throw Error("Access denied");
+      const last =
+        this.account !== undefined
+          ? this.db
+              .prepare("SELECT max(seq) AS seq FROM decisions WHERE account=?")
+              .get(this.account)
+          : this.db.prepare("SELECT max(seq) AS seq FROM paper_v1").get();
       if (Number(last?.seq) !== this.events.size) throw Error();
       const { next, record } = decide(
         this.state,
@@ -181,9 +198,19 @@ export class PaperAccount {
         this.clock(),
         this.source,
       );
-      this.db
-        .prepare("INSERT INTO paper_v1 VALUES(?,?,?)")
-        .run(this.events.size + 1, order.id, JSON.stringify(record));
+      if (this.account !== undefined)
+        this.db
+          .prepare("INSERT INTO decisions VALUES(?,?,?,?)")
+          .run(
+            this.account,
+            this.events.size + 1,
+            order.id,
+            JSON.stringify(record),
+          );
+      else
+        this.db
+          .prepare("INSERT INTO paper_v1 VALUES(?,?,?)")
+          .run(this.events.size + 1, order.id, JSON.stringify(record));
       this.db.exec("COMMIT");
       this.install(next, record);
       return record;
@@ -256,6 +283,6 @@ export class PaperAccount {
     };
   }
   close() {
-    this.db.close();
+    if (this.account === undefined) this.db.close();
   }
 }

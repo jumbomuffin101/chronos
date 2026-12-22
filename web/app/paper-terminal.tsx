@@ -11,7 +11,7 @@ import {
 import type { Ticker } from "../adapter/market";
 import MarketPanel from "./market-panel";
 
-const pendingKey = "chronos.pending.v1";
+import { useConnection } from "./connection-context";
 const decisionMessage = (r: Decision) =>
   r.message === "Stale quote" ? referenceStatus(r, r.at) : r.message;
 const shares = (n: number) => n.toLocaleString("en-US");
@@ -150,6 +150,7 @@ function summary(r: Decision) {
     : "Rejected · " + r.ticker + " · " + decisionMessage(r);
 }
 export default function PaperTerminal() {
+  const { connectSocket, pendingKey } = useConnection();
   const [ticker, select] = useState<Ticker>("MSFT"),
     [account, setAccount] = useState<PaperView>(),
     [side, setSide] = useState<"buy" | "sell">("buy"),
@@ -164,12 +165,19 @@ export default function PaperTerminal() {
     let disposed = false,
       timer: ReturnType<typeof setTimeout>,
       attempt = 0;
-    function connect() {
-      const url = new URL(
-        process.env.NEXT_PUBLIC_ADAPTER_URL ?? "ws://127.0.0.1:8090/ws",
-      );
-      url.pathname = "/paper";
-      const ws = (socket.current = new WebSocket(url));
+    async function connect() {
+      let ws: WebSocket;
+      try {
+        ws = await connectSocket("/paper");
+      } catch {
+        if (!disposed) timer = setTimeout(connect, 3000);
+        return;
+      }
+      if (disposed) {
+        ws.close();
+        return;
+      }
+      socket.current = ws;
       ws.onopen = () => {
         if (disposed) return;
         ws.send(JSON.stringify(ticker));
@@ -220,7 +228,7 @@ export default function PaperTerminal() {
       socket.current?.close();
       socket.current = null;
     };
-  }, [ticker]);
+  }, [ticker, connectSocket, pendingKey]);
   const data = account?.ticker === ticker && online ? account : undefined;
   const buy = side === "buy",
     held = data?.positions.find((p) => p.ticker === ticker)?.quantity ?? 0;
