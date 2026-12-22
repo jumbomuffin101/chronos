@@ -93,17 +93,39 @@ test(
       page.on("websocket", (ws) => sockets.push(ws.url()));
       await page.goto(origin);
       await page.getByText("Use an invitation").click();
+      assert.equal(
+        await page.getByLabel("Invitation code").getAttribute("type"),
+        "password",
+      );
       await page.getByLabel("Username").fill(name);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await page.getByLabel("Invitation code").fill(auth.invite());
       await page.getByRole("button", { name: "Create account" }).click();
       await page.getByText("Eligible", { exact: true }).waitFor();
+      assert.equal(
+        await page
+          .getByLabel("Shares", { exact: true })
+          .evaluate((input) => getComputedStyle(input).backgroundColor),
+        "rgba(0, 0, 0, 0)",
+      );
       return page;
     }
     const a = await enroll("alice"),
       b = await enroll("bob");
     await a.getByRole("button", { name: "Buy MSFT" }).click();
     await a.locator(".feedback").filter({ hasText: "MSFT" }).waitFor();
+    await a.getByRole("button", { name: "Sell", exact: true }).click();
+    const sell = a.getByRole("button", { name: "Sell MSFT" });
+    await sell.hover();
+    assert.equal(
+      await sell.evaluate(async (element) => {
+        await Promise.all(
+          element.getAnimations().map((animation) => animation.finished),
+        );
+        return getComputedStyle(element).backgroundColor;
+      }),
+      "rgb(255, 136, 161)",
+    );
     await a.reload();
     await a.locator(".account").filter({ hasText: "$99,900.00" }).waitFor();
     assert.match(await b.locator(".account").innerText(), /100,000\.00/);
