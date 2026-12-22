@@ -1,5 +1,25 @@
 # Chronos execution ledger
 
+## 2026-12-22 · v1.3 live integration · PASS locally
+
+Started clean at `d3f8195de70e463b0835e442454631eb0abf724d` on `codex/chronos-v1.3-auth`. [Verification report, screenshots and evidence](v1.3-live-verification.md). A dedicated WSL browser trust store accepted the loopback HTTPS service with normal validation. Two disposable profiles traded against live IEX observations. Identical IDs remained isolated, retries were idempotent, private state persisted and both streams reconnected after a process restart. Verified idle expiry by aging only a disposable session record. The v1.2 ledger was outside the test homes.
+
+The user authorized local commits for the five reviewed paths only. Four tracked edits and one untracked report were preserved with SHA-256 checksums in `build/v13-live/precommit-1797973060293/`. The following commits precede this ledger update.
+
+- `c9b815a1b52c081298be6bc0ad3a647272f74e8c` — mask invitations and improve form layout, quantity focus and Sell contrast
+- `9d77d5407496ecf1f7ec188122e87bf224d8991f` — Chromium regression coverage
+- `bbad072d43aefdb05f8112d2fb8564f8d73b570f` — trusted browser and live paper verification report
+
+Checkpoint rerun in WSL with Node 22.22.3 used a fresh Linux web copy matching the reviewed sources. The live IEX results above are from the earlier trusted browser run. This rerun used disposable fixtures. Evidence under `build/v13-live/` includes
+
+- `gate-web.rHpac5` — npm ci, typecheck, lint, format:check, production build and marker check passed. npm test 43/43, test:e2e 6/6 and test:recovery 1/1 passed with zero skips. Both recovery runs matched the report at LSN 44 and high-water 3.
+- `gate-focused1` and `gate-focused2` — combined identity and HTTPS suites passed 5/5 twice, including CSRF, origin, ticket replay, revocation and account isolation.
+- `gate-release.dAZL6a`, `gate-debug.Be41mi` and `gate-sanitizers.mkSmiH` — storage-enabled CTest 391/391 on each preset, including ASan/UBSan on sanitizers. Release PosixAuthority 12/12. Three independent Python clients agreed at LSN 27, high-water 2 and one trade.
+
+Reviewed exact loopback Host, SNI and Origin checks, one-use session-bound WSS tickets and account checks inside paper writes. Configured credential values and PEM headers were absent from scanned inputs and browser assets. The local driver generates passwords and obtains invitations at runtime. It stays ignored with the logs, screenshots and test outputs. The v1.2 database modification time was unchanged. No native changes.
+
+**REVIEW** — inspect `git diff d3f8195..HEAD --stat` for the two UI paths, one browser test and two documents. Everyday browser trust and renewal require operator setup. No hosted validation of this revision. Stop for release-readiness review. No publication, shared C++ access or real account cutover authorized.
+
 ## 2026-12-22 · v1.3 local identity · Local checkpoint verified
 
 The user authorized scoped local commits only. All 20 original paths were accounted for. The additional .gitignore change protects TLS keys, certificate bundles and the local authentication directory. The ledger-only commit follows these revisions.
