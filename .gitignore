@@ -71,3 +71,12 @@ Testing/
 !.env.example
 *.sqlite
 *.sqlite-*
+
+# Local authentication runtime and TLS material
+chronos-v13/
+*.key
+*.crt
+*.cer
+*.pem
+*.p12
+*.pfx
