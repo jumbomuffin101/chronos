@@ -1,5 +1,33 @@
 # Chronos execution ledger
 
+## 2026-12-22 · v1.3 local identity · Local checkpoint verified
+
+The user authorized scoped local commits only. All 20 original paths were accounted for. The additional .gitignore change protects TLS keys, certificate bundles and the local authentication directory. The ledger-only commit follows these revisions.
+
+- `7d7c99dc5ed6d0621a4df13df8c055cbe9f8deda` — account-scoped paper writes, replay and terminal connections
+- `2c0ab93399f22cdf6658d21b4099f8ff1c81ed0f` — identity, HTTPS and authenticated WebSockets
+- `52b799b7156cf059398ad279b2ac6c733cc773a8` — security, isolation, restart and disposable migration tests
+- `60462eec41ac875d9d4fb594ee862b7fc51c65c8` — local operator guide and architecture scope
+
+Checkpoint rerun in WSL before staging. The fresh Linux web copy matched the workspace. npm ci, typecheck, lint, format, production build and bundle checks passed. Web 43/43, E2E 6/6 and recovery 1/1 passed with no skips. Two durable runs agreed at LSN 44, high-water 3. The five focused cases passed twice more. A disposable home verified refusal without TLS, interactive invitation issuance and certificate-verified HTTPS. The credential scan and Git ignore probes passed. The review confirmed session and CSRF checks, single-use ticket binding, authorization on private sends and account verification inside the write transaction.
+
+Storage-enabled Debug, Release and ASan/UBSan each passed 391/391. PosixAuthority passed 12/12. All three independent clients matched the state below at LSN 27. Logs under build/v13-auth include checkpoint-web.WMqJOr, checkpoint-debug.qN5NFS, checkpoint-release.1eCiEP and checkpoint-sanitizers.HPZhEm. Raw precommit copies and SHA-256 hashes remain under precommit-661a46b307cb411e85e1b48069edba05 in that directory.
+
+Review remains local to a trusted workstation. Operator TLS provisioning is required. Throttles reset on restart and browser profiles share session cookies across tabs. No live Alpaca verification, real account migration, shared C++ exchange authorization, hosted validation or publication was performed for this checkpoint.
+
+### Original implementation evidence
+
+Conditional user approval covers [implementation and disposable testing](../.agent/v1.3.md). Branch `codex/chronos-v1.3-auth` at `0393a276636b65930f3e3afb9748eb909e307586` plus unstaged work. See the [private terminal guide](v1.3-local-auth.md). Tested on WSL Linux storage with Node 22.22.3. Local evidence is under ignored `build/v13-auth/`.
+
+- HTTPS and enrollment passed. A disposable HOME refused startup without TLS material, issued an invitation on a terminal and served the UI to curl with explicit CA verification. No trust store changed. Exact SNI, Host, Origin, CSRF and single-use session-bound WSS tickets protect the separate loopback entry. No C++ route.
+- Account and session checks passed. Distinct users competed for one invitation. Duplicate names rolled back redemption. Tests exercised rotation, guessing limits, expiry, disable, concurrent tabs, hostile requests and logout. A separate concurrent-login probe confirmed revoking one session leaves the other usable. The two-user ticket test used identical order IDs and distinct fills, refused cancellation and forged ownership and kept lookups and holdings separate.
+- Recovery and rehearsal passed. A trigger interrupted insertion and a child exited with an uncommitted transaction. Reopening retained initial cash. Repeating a committed request after reopening produced one fill with $99,800 remaining. A generated two-decision legacy fixture was backed up and replayed into an explicitly owned disposable account. Corruption, missing owner and repeat import failed. No real migration or live provider test.
+- Fresh npm ci, typecheck, lint, format:check, npm test 43/43, production build, test:e2e 6/6 and test:recovery 1/1 passed without skips (`ci`, `matrix`). Five focused security and rehearsal tests passed twice more (`repeat1`, `repeat2`). Two durable browser runs reached LSN 44 and high-water 3 with identical state. Tested web sources matched the workspace. Scans found no configured Alpaca credential values in repository inputs, local evidence or browser assets.
+- Storage-enabled CMake configure, build and CTest passed Debug, Release and ASan/UBSan 391/391 each. Release PosixAuthority 12/12. Independent Python client passed all three presets with LSN 27, high-water 2 and state `9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702` (`debug`, `release`, `sanitizers`). No native source edits.
+- First failures retained. After WSL I/O trouble the earlier dependency copy was unreadable. Fresh installation loaded Argon2. TypeScript required an ES2022-compatible password round-trip check and typed socket options (`types`, `types2`). The initial socket assertion could consume a periodic snapshot, so tests identify replies explicitly (`tls`, `tls2`). The first browser loader added a namespace suffix to the esbuild executable path. Scoped tsx registration fixed loading (`browser`, `browser2`).
+
+Stop for review. To repeat the focused checks run `node --import tsx --test adapter/identity.test.ts adapter/secure.test.ts` from web, expecting five passes. Shared C++ gateway participation, real portfolio cutover, publication and deployment remain blocked.
+
 ## 2026-12-21 · v1.2 stabilization checkpoint
 
 Local commits on `codex/chronos-v1.2-paper` from `a5287d74220eb7f6d1ec295bf7808628f1b7261f`
