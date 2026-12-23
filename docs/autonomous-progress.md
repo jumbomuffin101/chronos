@@ -1,5 +1,29 @@
 # Chronos execution ledger
 
+## 2026-12-23 · v1.4 authenticated paper execution · Local checkpoint PASS
+
+The user authorized local checkpoints only. All 15 modified and four untracked inputs were backed up with SHA-256 checksums under `build/v14/precommit-1798065960389/`. This ledger update follows five scoped commits.
+
+- `e56993d9e2a8188e5109c0e5d48188a6c7f64505` — Implement fixed-point paper orders, reservations and verified SQLite replay
+- `e5e7e73ec9205ccec2bbf29f116f0d919c6c18a6` — Evaluate DAY orders on IEX observations behind authenticated loopback sockets
+- `084ad30d965637896d8f74f9af30bff414ce0a5b` — Show advanced paper tickets, holds and cancelable orders in the terminal
+- `3850f1fddd82b4951778b4528d1ed3319e10ad51` — Exercise paper lifecycle, storage faults, calendar boundaries and tenant isolation
+- `7a13b3116b28bc6cc7d03fc1ad3a55346b8a4994` — Document v1.4 execution policy, isolated setup and checkpoint validation
+
+Review reproduced a missing execution insert with SQLite RAISE(IGNORE). The writer now verifies the prior tail, exactly one new row, the account head and the persisted payload digest before commit. The three added tests cover skipped writes, changed or missing rows and DAY holds at early, summer and winter closes. The first expiry assertion incorrectly treated the last valid quote timestamp as durable. The corrected test checks its reset and compares all other fields.
+
+Final WSL rerun passed 58/58 web, 16/16 focused execution and HTTPS, 7/7 browser and 1/1 recovery with no skips. npm ci, typecheck, lint, formatting and build passed. Each storage preset passed 391/391, PosixAuthority 12/12 and independent clients 3/3. The [report](v1.4-validation.md) identifies logs and screenshots. Reviewed files and browser assets passed the local credential scan. No native changes, portfolio migration or live order placement.
+
+Next verify live-session behavior using disposable accounts and an exclusive local feed window. Keep the existing service running until the operator schedules the window. No push, merge, deployment or release authorization.
+
+### Original implementation evidence
+
+Started on merged PR #2 at `db0af4f215a7ffae73f15544f47bef774de7f34c` on the new local branch `codex/chronos-v1.4-execution`. Clean Windows index and worktree at branch creation. All ten WSL differences matched the index after CRLF normalization. No reset, normalization or existing account cutover. The running v1.3 service remains separate.
+
+The [execution contract](v1.4-execution.md) records DAY orders, post-logout processing, reservations, costs, recovery and schema isolation. [Validation and release checklist](v1.4-validation.md) records the first fixture failure and resolution, timings, screenshots and local limitations. WSL Node 22.22.3 passed 55 web, 7 browser and one two-run recovery test. Storage Debug, Release and ASan/UBSan passed 391/391 each, PosixAuthority 12/12 and independent clients 3/3. Evidence stays under ignored `build/v14/`.
+
+Reproduce the focused checks with `cd web && node --import tsx --test adapter/execution.test.ts adapter/secure.test.ts` (13 tests originally, 16 after review). Only a read-only IEX snapshot and closed-market refusal were checked against the real provider environment. No live v1.4 fill, migration, staging, hosted CI or release. Keep the v1.3 service and real portfolio untouched.
+
 ## 2026-12-22 · v1.3 live integration · PASS locally
 
 Started clean at `d3f8195de70e463b0835e442454631eb0abf724d` on `codex/chronos-v1.3-auth`. [Verification report, screenshots and evidence](v1.3-live-verification.md). A dedicated WSL browser trust store accepted the loopback HTTPS service with normal validation. Two disposable profiles traded against live IEX observations. Identical IDs remained isolated, retries were idempotent, private state persisted and both streams reconnected after a process restart. Verified idle expiry by aging only a disposable session record. The v1.2 ledger was outside the test homes.
