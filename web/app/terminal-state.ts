@@ -121,6 +121,7 @@ export function reducer(s: State, a: Action): State {
     return {
       ...s,
       browserStatus: "connecting",
+      notice: "",
       privateStatus: "connecting",
       publicStatus: "connecting",
       feed: "waiting",
@@ -183,7 +184,7 @@ export function reducer(s: State, a: Action): State {
       notice: s.recovery
         ? "Session locked. Reconnect to the same adapter and authenticate again."
         : a.unavailable
-          ? "Adapter unavailable. Start the gateway and adapter, then start a new session."
+          ? "Adapter unavailable. Check the launcher URL and adapter port."
           : "Browser disconnected. Pending outcomes are uncertain and resting orders may remain; this session cannot be recovered.",
     };
   const m = a.message;
@@ -329,6 +330,16 @@ export function reducer(s: State, a: Action): State {
       }
       s = { ...s, latest: m.sequence, receipt, position };
     }
+    const original = s.orders.find((o) => o.id === m.clientOrderId);
+    const filled = original
+      ? format(String(BigInt(original.quantity) - BigInt(m.remaining)))
+      : "—";
+    const explanation =
+      m.kind === 5
+        ? `${filled} units filled. The remaining ${format(m.remaining)} units were cancelled because no more simulated liquidity was available.`
+        : m.kind === 1
+          ? `${filled} units filled so far. ${format(m.remaining)} units remain.`
+          : status + ".";
     return {
       ...s,
       orders: s.orders.map((o) =>
@@ -342,7 +353,7 @@ export function reducer(s: State, a: Action): State {
         `${status} · order ${m.clientOrderId} · ${format(m.quantity)} @ ${format(m.price)}${s.recovery ? ` · ID ${m.internalOrderId} · seq ${m.sequence}` : ""}`,
         ...s.reports,
       ].slice(0, 100),
-      notice: `Order ${m.clientOrderId}: ${status}.`,
+      notice: `Order ${m.clientOrderId}: ${explanation}`,
     };
   }
   if (m.type === "order.rejected") {

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
-import type { UTCTimestamp } from "lightweight-charts";
+import type { UTCTimestamp, Time } from "lightweight-charts";
+import { eastern } from "../adapter/paper-model";
 import type { Trade } from "./terminal-state";
 
 export default function PriceChart({ trades }: { trades: Trade[] }) {
@@ -24,7 +25,15 @@ export default function PriceChart({ trades }: { trades: Trade[] }) {
             vertLines: { color: "#1c2933" },
             horzLines: { color: "#1c2933" },
           },
-          timeScale: { timeVisible: true, secondsVisible: true },
+          localization: {
+            timeFormatter: (time: Time) => eastern(Number(time) * 1000),
+          },
+          timeScale: {
+            timeVisible: true,
+            secondsVisible: true,
+            tickMarkFormatter: (time: Time) =>
+              eastern(Number(time) * 1000, true, true),
+          },
           rightPriceScale: { borderColor: "#273640" },
         });
         const line = chart.addSeries(LineSeries, {

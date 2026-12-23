@@ -5,6 +5,14 @@ It matches limit and market orders, checks account risk and publishes
 private execution reports and public best-book updates. It handles no
 real financial transactions.
 
+**v1.3 local authentication preview** uses a separate HTTPS-only paper terminal, invitation-only accounts and isolated storage. Follow the [private terminal guide](docs/v1.3-local-auth.md). The original v1.2 launcher below remains a separate single-account simulator.
+
+**Local terminal v1.2** separates a $100,000 paper account using Alpaca IEX reference quotes from the original C++ Exchange Simulation.
+From Linux or WSL run `bash scripts/chronos-local.sh` and open the printed
+127.0.0.1 URL. [Setup and troubleshooting](docs/local-terminal.md) · [Paper fill rules and account storage](docs/paper-trading.md)
+
+![Local paper account with controlled fixture prices](docs/terminal-v12/paper-1440.png)
+
 [Watch a restart](docs/recovery-demo/recovery.webm) ·
 [Run the recovery demo](docs/recovery-demo/README.md) ·
 [Candidate notes and setup](docs/release-candidate.md)
@@ -73,10 +81,11 @@ for the cost of each execution mode.
 
 ### Local dashboard (volatile v3)
 
-With Node.js 22 LTS, the Debug gateway built, and `npm ci` run in `web`, start all three local services with:
+Use Linux Node.js 22.13+ within 22.x, npm, Git, CMake 3.20+, Make and a C++20 compiler.
+This builds the Debug gateway, installs missing web dependencies on first run and starts all three services:
 
 ```sh
-node scripts/chronos-dev.mjs
+bash scripts/chronos-local.sh
 ```
 
 Press Ctrl+C to stop the services started by the launcher. Startup allows 120 seconds per service by default; set `CHRONOS_STARTUP_TIMEOUT_MS` to adjust it. Next.js may compile the dashboard on the first page request after the launcher is ready. If the web dependencies live in a WSL-native copy, set `CHRONOS_WEB_DIR` to its absolute path; see [development](docs/development.md). Alternatively, start these in separate Linux/WSL terminals:
@@ -87,7 +96,7 @@ cd web && npm ci && npm run adapter
 cd web && npm run dev
 ```
 
-Open `http://127.0.0.1:3000`. The adapter listens on `127.0.0.1:8090` and checks the exact browser origin; the browser never connects directly to the exchange TCP protocol. This is an unauthenticated local simulation, not a production service. Outstanding orders and reports cannot be recovered after disconnect. The feed provides best bid/ask and observed trades, not full depth or historical charts. See [development](docs/development.md) for WSL filesystem guidance and checks.
+Open `http://127.0.0.1:3000`. The adapter listens on `127.0.0.1:8090` and checks the exact browser origin. V3 is an unauthenticated local simulation. Outstanding orders and reports cannot be recovered after disconnect. The exchange feed provides best bid/ask and observed trades. Historical candles come exclusively from the separate external research feed. See [development](docs/development.md) for WSL filesystem guidance and checks.
 
 The [dashboard demo](docs/dashboard-demo.md) walks through a two-session simulated trade. The [Phase 6C report](docs/phase6c-implementation-report.md) describes browser tests, screenshots and limitations.
 

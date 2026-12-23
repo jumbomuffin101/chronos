@@ -8,6 +8,31 @@ import { createAdapter } from "./server";
 import { Decoder, frame, Type } from "./protocol";
 
 type Message = Record<string, unknown>;
+test("gateway health degrades after TCP listener stops", async () => {
+  const gateway = net.createServer((s) => s.destroy());
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  const adapter = createAdapter(
+    (gateway.address() as net.AddressInfo).port,
+    "http://127.0.0.1:3000",
+  );
+  adapter.server.listen(0, "127.0.0.1");
+  await once(adapter.server, "listening");
+  const url =
+    "http://127.0.0.1:" +
+    (adapter.server.address() as net.AddressInfo).port +
+    "/health";
+  try {
+    assert.equal((await fetch(url)).status, 200);
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+    const res = await fetch(url);
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).gatewayTcp, false);
+  } finally {
+    if (gateway.listening) gateway.close();
+    adapter.close();
+  }
+});
 class Inbox {
   readonly messages: Message[] = [];
   constructor(readonly ws: WebSocket) {

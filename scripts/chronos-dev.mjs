@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
+import { parseEnv } from "node:util";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -20,6 +21,24 @@ const startupTimeout = Number(
   process.env.CHRONOS_STARTUP_TIMEOUT_MS ?? "120000",
 );
 const children = [];
+const { ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY, ...localEnv } = process.env;
+async function dataKeys() {
+  let file = {};
+  try {
+    file = parseEnv(await readFile(path.join(root, ".env"), "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw Error("Cannot load root .env");
+  }
+  const id = ALPACA_API_KEY_ID ?? file.ALPACA_API_KEY_ID;
+  const secret = ALPACA_API_SECRET_KEY ?? file.ALPACA_API_SECRET_KEY;
+  if (!id || !secret) {
+    console.log(
+      "Market data not connected. Set both Alpaca variables in the root .env for IEX. Simulation works independently.",
+    );
+    return {};
+  }
+  return { ALPACA_API_KEY_ID: id, ALPACA_API_SECRET_KEY: secret };
+}
 let stopping = false;
 let failed = false;
 function stop() {
@@ -52,9 +71,10 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 function launch(name, command, args, env = {}, readyMarker) {
+  if (stopping) throw new Error("Startup interrupted");
   const child = spawn(command, args, {
     cwd: web,
-    env: { ...process.env, ...env },
+    env: { ...localEnv, ...env },
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -172,8 +192,9 @@ async function ready(name, child, probe) {
 try {
   if (process.platform !== "linux")
     throw new Error("Use Linux or WSL to run the loopback gateway.");
-  if (Number(process.versions.node.split(".")[0]) !== 22)
-    throw new Error("Node.js 22 LTS is required (see web/.nvmrc).");
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major !== 22 || minor < 13)
+    throw new Error("Node.js 22.13+ within 22.x is required (see web/.nvmrc).");
   if (
     !Number.isSafeInteger(startupTimeout) ||
     startupTimeout < 1 ||
@@ -222,7 +243,7 @@ try {
     ok: await probeTcp(gp),
     detail: `TCP port ${gp} is not accepting connections`,
   }));
-  const origin = `http://127.0.0.1:${wp}`;
+  const origin = new URL(`http://127.0.0.1:${wp}`).origin;
   const adapterChild = launch(
     "adapter",
     process.execPath,
@@ -231,11 +252,12 @@ try {
       CHRONOS_GATEWAY_PORT: String(gp),
       CHRONOS_ADAPTER_PORT: String(ap),
       CHRONOS_WEB_ORIGIN: origin,
+      ...(await dataKeys()),
     },
     "Chronos adapter:",
   );
   await ready("adapter", adapterChild, (timeout) =>
-    probeHttp(`http://127.0.0.1:${ap}/health`, timeout),
+    probeHttp(`http://127.0.0.1:${ap}/health`, timeout, "chronos-adapter"),
   );
   const dashboardChild = launch(
     "dashboard",
@@ -259,7 +281,11 @@ try {
   );
   if (stopping || !(await probeTcp(gp)))
     throw new Error("gateway stopped accepting connections during startup");
-  const adapterCheck = await probeHttp(`http://127.0.0.1:${ap}/health`, 5000);
+  const adapterCheck = await probeHttp(
+    `http://127.0.0.1:${ap}/health`,
+    5000,
+    "chronos-adapter",
+  );
   if (stopping || !adapterCheck.ok)
     throw new Error(
       `adapter became unavailable during startup: ${adapterCheck.detail}`,

@@ -14,3 +14,13 @@ Use this as a release checklist. Link each result to the same candidate revision
 - [x] Typecheck, lint, formatting, unit, production build and browser checks pass. Two documented loopback demos show order entry, execution, rejection, disconnect, inspection and recovery with matching dashboard and engine results.
 - [x] Benchmark artifacts include compiler, hardware, filesystem, workload, warmup, sample count, units, distributions, allocations and journal growth. Correctness checks occur outside timing. Any regression has a measured explanation and review decision.
 - [x] A fresh checkout reproduces setup and demo using documented dependencies. README links architecture, protocol, failure matrix, recovery runbook, benchmark data and visual walkthrough. Scope distinguishes process crashes from power loss and identifies trust and deployment limits. No secrets, private journals or local build dependencies ship.
+
+## v1.2 local stabilization
+
+[Validation evidence](v1.2-stabilization.md) applies to the working tree. These results confer no release or authentication approval.
+
+- [x] Streaming, future timestamps, genuine expiry and market closure are distinguishable. Missing, delayed, crossed and disconnected references block paper execution. Last valid is informational only.
+- [x] New York times cover both DST transitions, noon, midnight and date rollover. UTC records remain intact.
+- [x] Desktop, tablet and mobile captures support visual review. Pending orders and simulated decisions remain distinguishable from valuation pauses.
+- [x] Disposable portfolios retain cash, holdings and unique decisions across browser and adapter restarts. Launcher, matching, cancellation, risk, recovery, native presets and web checks pass.
+- [x] Authentication remains a proposal pending separate review.

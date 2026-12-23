@@ -14,3 +14,14 @@ Work in order. Each row is a separate decision. Use .agent/PLANS.md and the veri
 | M7 Package | Prepare clean checkout instructions, architecture map, sample data, demo recording and release notes. | Repeat build, suites and demo from a clean candidate without local caches. | Pass only when every definition-of-done item has linked evidence and human sign-off. Leave publication manual. | Index evidence and limitations in README and ledger. |
 
 Power-loss certification, distributed consensus, public network deployment and real-money use are outside this portfolio target.
+
+## Post-release v1.1 · Local research and simulated execution
+
+1. Reproduce an unreachable adapter, launch the loopback services together, probe readiness and retry only failed initial upgrades.
+2. Isolate a bounded read-only Alpaca IEX provider from the existing v3 and v4 protocols. Verify synthetic authentication, limits, stream recovery, history and missing-key behavior.
+3. Validate searchable research, interval charts and unchanged simulation identity alongside real C++ order flow in Chromium. Repeat native storage, sanitizer and durable restart checks.
+4. Keep [local setup and limitations](local-terminal.md) and the [ledger](autonomous-progress.md) current. Track authenticated IEX verification separately from fixture coverage. No publication or deployment is part of this work.
+
+## Post-release v1.2 · Paper Trading and Exchange Simulation
+
+See the [execution plan](../.agent/v1.2.md), [paper policy](paper-trading.md) and [local evidence](autonomous-progress.md). Check deterministic quote decisions, account replay, cash and position conservation, ET session boundaries, mode isolation, desktop/mobile usability and original native and recovery suites. Release and deployment remain out of scope.

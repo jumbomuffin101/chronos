@@ -44,16 +44,16 @@ test(
       const gateway = path.join(dir, "gateway");
       await writeFile(
         gateway,
-        `#!/usr/bin/env node\nrequire('net').createServer(s => s.destroy()).listen(${gatewayPort}, '127.0.0.1', () => console.log('Chronos gateway listening on'));\n`,
+        `#!/usr/bin/env node\nif(process.env.ALPACA_API_KEY_ID || process.env.ALPACA_API_SECRET_KEY) process.exit(2); require('net').createServer(s => s.destroy()).listen(${gatewayPort}, '127.0.0.1', () => console.log('Chronos gateway listening on'));\n`,
         { mode: 0o700 },
       );
       await writeFile(
         path.join(dir, "node_modules/tsx/dist/cli.mjs"),
-        `import http from 'node:http'; http.createServer((req,res) => res.end('ok')).listen(${adapterPort}, '127.0.0.1', () => console.log('Chronos adapter:'));\n`,
+        `import http from 'node:http'; if(process.env.ALPACA_API_KEY_ID!=='fixture-id' || process.env.ALPACA_API_SECRET_KEY!=='fixture-secret') process.exit(2); http.createServer((req,res) => res.end(JSON.stringify({service:'chronos-adapter',status:'ready'}))).listen(${adapterPort}, '127.0.0.1', () => console.log('Chronos adapter:'));\n`,
       );
       await writeFile(
         path.join(dir, "node_modules/next/dist/bin/next"),
-        `const http = require('http'); http.createServer((req,res) => setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({service:'chronos-dashboard',status:'ready'})); }, 900)).listen(${webPort}, '127.0.0.1', () => console.log('Ready in 1ms'));\n`,
+        `const http = require('http'); if(process.env.ALPACA_API_KEY_ID || process.env.ALPACA_API_SECRET_KEY) process.exit(2); http.createServer((req,res) => setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({service:'chronos-dashboard',status:'ready'})); }, 900)).listen(${webPort}, '127.0.0.1', () => console.log('Ready in 1ms'));\n`,
       );
       child = spawn(
         process.execPath,
@@ -68,6 +68,8 @@ test(
             CHRONOS_ADAPTER_PORT: String(adapterPort),
             CHRONOS_WEB_PORT: String(webPort),
             CHRONOS_STARTUP_TIMEOUT_MS: "8000",
+            ALPACA_API_KEY_ID: "fixture-id",
+            ALPACA_API_SECRET_KEY: "fixture-secret",
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -96,6 +98,7 @@ test(
       )
         await new Promise((resolve) => setTimeout(resolve, 50));
       assert.match(output, /Chronos local simulation ready/);
+      assert.doesNotMatch(output, /fixture-id|fixture-secret/);
       const closed = once(child, "close");
       child.kill("SIGINT");
       const [code] = await closed;

@@ -1,4 +1,104 @@
 @import "tailwindcss";
+.stocks {
+  border-top: 2px solid #73b7ef;
+  font-variant-numeric: tabular-nums;
+}
+.stocks .panel-head,
+.stocks form,
+.stock-info,
+.tape-row,
+.intervals {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.stocks .panel-head h2 {
+  color: #98cbf8;
+  letter-spacing: 0.05em;
+}
+.stocks .panel-head p,
+.stock-note,
+.stock-info small {
+  color: #a2b4c3;
+  font-size: 12px;
+}
+.stocks input,
+.stocks button {
+  border: 1px solid #344958;
+  background: #101820;
+  color: #bed1df;
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 7px 9px;
+}
+.stocks input {
+  width: 106px;
+}
+.stocks button:hover,
+.stocks button[aria-pressed="true"] {
+  background: #193451;
+  color: #bee0ff;
+  border-color: #538ab8;
+}
+.sim-title,
+.tape-row,
+.stock-info,
+.stock-note,
+.ohlc {
+  padding: 12px 18px;
+}
+.sim-title {
+  cursor: pointer;
+  color: #b3c6d3;
+}
+.tape-row {
+  gap: 13px;
+}
+.tape-row strong {
+  font-size: 18px;
+}
+.tape-row b {
+  font:
+    600 23px ui-monospace,
+    monospace;
+}
+.tape-row [role="status"] {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+.stock-info {
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 0;
+}
+.stock-info small {
+  display: block;
+  margin-top: 5px;
+}
+.stock-info b {
+  padding: 0 6px;
+}
+.stock-note a {
+  text-decoration: underline;
+}
+.candles {
+  height: 302px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ohlc {
+  color: #b1c8d8;
+  background: #101923;
+  border-top: 1px solid #263440;
+  font:
+    12px/1.7 ui-monospace,
+    monospace;
+}
+.main-column {
+  grid-template-columns: minmax(0, 1fr);
+}
 :root {
   color-scheme: dark;
   --bg: #0a1016;

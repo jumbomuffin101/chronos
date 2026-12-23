@@ -1,5 +1,106 @@
 # Chronos execution ledger
 
+## 2026-12-22 · v1.3 live integration · PASS locally
+
+Started clean at `d3f8195de70e463b0835e442454631eb0abf724d` on `codex/chronos-v1.3-auth`. [Verification report, screenshots and evidence](v1.3-live-verification.md). A dedicated WSL browser trust store accepted the loopback HTTPS service with normal validation. Two disposable profiles traded against live IEX observations. Identical IDs remained isolated, retries were idempotent, private state persisted and both streams reconnected after a process restart. Verified idle expiry by aging only a disposable session record. The v1.2 ledger was outside the test homes.
+
+The user authorized local commits for the five reviewed paths only. Four tracked edits and one untracked report were preserved with SHA-256 checksums in `build/v13-live/precommit-1797973060293/`. The following commits precede this ledger update.
+
+- `c9b815a1b52c081298be6bc0ad3a647272f74e8c` — mask invitations and improve form layout, quantity focus and Sell contrast
+- `9d77d5407496ecf1f7ec188122e87bf224d8991f` — Chromium regression coverage
+- `bbad072d43aefdb05f8112d2fb8564f8d73b570f` — trusted browser and live paper verification report
+
+Checkpoint rerun in WSL with Node 22.22.3 used a fresh Linux web copy matching the reviewed sources. The live IEX results above are from the earlier trusted browser run. This rerun used disposable fixtures. Evidence under `build/v13-live/` includes
+
+- `gate-web.rHpac5` — npm ci, typecheck, lint, format:check, production build and marker check passed. npm test 43/43, test:e2e 6/6 and test:recovery 1/1 passed with zero skips. Both recovery runs matched the report at LSN 44 and high-water 3.
+- `gate-focused1` and `gate-focused2` — combined identity and HTTPS suites passed 5/5 twice, including CSRF, origin, ticket replay, revocation and account isolation.
+- `gate-release.dAZL6a`, `gate-debug.Be41mi` and `gate-sanitizers.mkSmiH` — storage-enabled CTest 391/391 on each preset, including ASan/UBSan on sanitizers. Release PosixAuthority 12/12. Three independent Python clients agreed at LSN 27, high-water 2 and one trade.
+
+Reviewed exact loopback Host, SNI and Origin checks, one-use session-bound WSS tickets and account checks inside paper writes. Configured credential values and PEM headers were absent from scanned inputs and browser assets. The local driver generates passwords and obtains invitations at runtime. It stays ignored with the logs, screenshots and test outputs. The v1.2 database modification time was unchanged. No native changes.
+
+**REVIEW** — inspect `git diff d3f8195..HEAD --stat` for the two UI paths, one browser test and two documents. Everyday browser trust and renewal require operator setup. No hosted validation of this revision. Stop for release-readiness review. No publication, shared C++ access or real account cutover authorized.
+
+## 2026-12-22 · v1.3 local identity · Local checkpoint verified
+
+The user authorized scoped local commits only. All 20 original paths were accounted for. The additional .gitignore change protects TLS keys, certificate bundles and the local authentication directory. The ledger-only commit follows these revisions.
+
+- `7d7c99dc5ed6d0621a4df13df8c055cbe9f8deda` — account-scoped paper writes, replay and terminal connections
+- `2c0ab93399f22cdf6658d21b4099f8ff1c81ed0f` — identity, HTTPS and authenticated WebSockets
+- `52b799b7156cf059398ad279b2ac6c733cc773a8` — security, isolation, restart and disposable migration tests
+- `60462eec41ac875d9d4fb594ee862b7fc51c65c8` — local operator guide and architecture scope
+
+Checkpoint rerun in WSL before staging. The fresh Linux web copy matched the workspace. npm ci, typecheck, lint, format, production build and bundle checks passed. Web 43/43, E2E 6/6 and recovery 1/1 passed with no skips. Two durable runs agreed at LSN 44, high-water 3. The five focused cases passed twice more. A disposable home verified refusal without TLS, interactive invitation issuance and certificate-verified HTTPS. The credential scan and Git ignore probes passed. The review confirmed session and CSRF checks, single-use ticket binding, authorization on private sends and account verification inside the write transaction.
+
+Storage-enabled Debug, Release and ASan/UBSan each passed 391/391. PosixAuthority passed 12/12. All three independent clients matched the state below at LSN 27. Logs under build/v13-auth include checkpoint-web.WMqJOr, checkpoint-debug.qN5NFS, checkpoint-release.1eCiEP and checkpoint-sanitizers.HPZhEm. Raw precommit copies and SHA-256 hashes remain under precommit-661a46b307cb411e85e1b48069edba05 in that directory.
+
+Review remains local to a trusted workstation. Operator TLS provisioning is required. Throttles reset on restart and browser profiles share session cookies across tabs. No live Alpaca verification, real account migration, shared C++ exchange authorization, hosted validation or publication was performed for this checkpoint.
+
+### Original implementation evidence
+
+Conditional user approval covers [implementation and disposable testing](../.agent/v1.3.md). Branch `codex/chronos-v1.3-auth` at `0393a276636b65930f3e3afb9748eb909e307586` plus unstaged work. See the [private terminal guide](v1.3-local-auth.md). Tested on WSL Linux storage with Node 22.22.3. Local evidence is under ignored `build/v13-auth/`.
+
+- HTTPS and enrollment passed. A disposable HOME refused startup without TLS material, issued an invitation on a terminal and served the UI to curl with explicit CA verification. No trust store changed. Exact SNI, Host, Origin, CSRF and single-use session-bound WSS tickets protect the separate loopback entry. No C++ route.
+- Account and session checks passed. Distinct users competed for one invitation. Duplicate names rolled back redemption. Tests exercised rotation, guessing limits, expiry, disable, concurrent tabs, hostile requests and logout. A separate concurrent-login probe confirmed revoking one session leaves the other usable. The two-user ticket test used identical order IDs and distinct fills, refused cancellation and forged ownership and kept lookups and holdings separate.
+- Recovery and rehearsal passed. A trigger interrupted insertion and a child exited with an uncommitted transaction. Reopening retained initial cash. Repeating a committed request after reopening produced one fill with $99,800 remaining. A generated two-decision legacy fixture was backed up and replayed into an explicitly owned disposable account. Corruption, missing owner and repeat import failed. No real migration or live provider test.
+- Fresh npm ci, typecheck, lint, format:check, npm test 43/43, production build, test:e2e 6/6 and test:recovery 1/1 passed without skips (`ci`, `matrix`). Five focused security and rehearsal tests passed twice more (`repeat1`, `repeat2`). Two durable browser runs reached LSN 44 and high-water 3 with identical state. Tested web sources matched the workspace. Scans found no configured Alpaca credential values in repository inputs, local evidence or browser assets.
+- Storage-enabled CMake configure, build and CTest passed Debug, Release and ASan/UBSan 391/391 each. Release PosixAuthority 12/12. Independent Python client passed all three presets with LSN 27, high-water 2 and state `9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702` (`debug`, `release`, `sanitizers`). No native source edits.
+- First failures retained. After WSL I/O trouble the earlier dependency copy was unreadable. Fresh installation loaded Argon2. TypeScript required an ES2022-compatible password round-trip check and typed socket options (`types`, `types2`). The initial socket assertion could consume a periodic snapshot, so tests identify replies explicitly (`tls`, `tls2`). The first browser loader added a namespace suffix to the esbuild executable path. Scoped tsx registration fixed loading (`browser`, `browser2`).
+
+Stop for review. To repeat the focused checks run `node --import tsx --test adapter/identity.test.ts adapter/secure.test.ts` from web, expecting five passes. Shared C++ gateway participation, real portfolio cutover, publication and deployment remain blocked.
+
+## 2026-12-21 · v1.2 stabilization checkpoint
+
+Local commits on `codex/chronos-v1.2-paper` from `a5287d74220eb7f6d1ec295bf7808628f1b7261f`
+
+- `1ecc8e37b5f6d72fa07af4562cffae717bfe3cfb` — quote status and Eastern formatting
+- `55ee55b6496a3b72506258000fea9ed176ac0240` — terminal and chart presentation
+- `92a9efa0b1620edb652a1c052df2580f9688ee2a` — freshness, time and browser regressions
+- `3b377fbcf4de82c8880c24de0021872a830c6894` — stabilization report, captures and design-only handoff
+
+Precommit rerun against matching sources in WSL passed all 391 tests in each storage-enabled preset. All three independent gateway clients reached LSN 27 and high-water 2 with identical state. Typecheck, lint, formatting, production build and bundle marker scan passed. Web 38/38, E2E 5/5 and recovery 1/1 passed without skips. Both recovery runs reached LSN 44 and high-water 3 with matching state. Local logs under `build/v12-stability/` include `check-debug.N5vYsZ`, `check-release.C3nCfs`, `check-sanitizers.E7eOS8` and `checkpoint.BEuoJ1`. Tests reject future quotes even one millisecond ahead and expired quotes at 10,001 ms. A skewed adapter clock can still interrupt eligibility. Authentication implementation awaits architectural approval.
+
+[Plan](../.agent/v1.2-stabilization.md). Started clean at a5287d7. [Stabilization review and screenshots](v1.2-stabilization.md). Sampled 88 future-time transitions across three IEX symbols and zero expiries in 65 seconds. Separated clock skew from genuine expiry without changing the ten-second decision rule. Verified Eastern display, account persistence and exchange behavior. PosixAuthority 12/12, Debug, Release and sanitizers 391/391 each, three independent clients, web 38/38, E2E 5/5, recovery 1/1. Local working tree only. Next decision is [v1.3 architecture approval](v1.3-authentication-proposal.md).
+
+## 2026-12-21 · v1.2 PASS for local testing
+
+[Plan](../.agent/v1.2.md). The C++ book requires a counterparty. Preserve it for Exchange Simulation. Paper mode uses the same local origin boundary and provider with separate command IDs, risk checks, decisions and restart records. Never assign an IEX quote a book order ID or v4 storage guarantee.
+
+Clean starting point 87166fae6b2c2734c9d8667290b930aea6a4478b. Local branch codex/chronos-v1.2-paper. Explicit permission for named staging and local commits only. M1–4 account and provider checkpoint b96030877b13a7312542b7cd33633820a8e8c1cb. M5–6 UI and browser checkpoint ad912b13dddf6479db9715bafcec6bb10381bcc3. [Account policy, screenshots and limits](paper-trading.md).
+
+M7 evidence under ignored build/v12-check. Disposable WSL Linux archive plus working web files, Node 22.22.3, npm ci and Chromium. Compared changed web files to the validation copy byte for byte. Native sources, tests, launcher and contracts unchanged.
+
+- CMake debug, release and sanitizers with storage ON using the existing GoogleTest source and fresh builds. CTest 391/391 each including 19 DurableGateway cases per preset. Release focused PosixAuthority 12/12. No sanitizer diagnostics observed. Independent python3 scripts/check_durable_gateway.py against all three reached LSN 27, high-water 2, one trade, identical final state 9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702.
+- Focused paper tests 4/4 initially. Final matrix2 passed typecheck, lint, format:check, npm test 36/36, production build, static bundle synthetic-key scan, test:e2e 5/5 and test:recovery 1/1 with two independent runs agreeing to LSN 44, high-water 3 and state f1261020b7aea6171793a77d463eda068c934bd47e9e4ffccdb17f31d5813b53. No skipped web tests. Early ui1 typecheck found implicit chart time types, then matrix reported a second formatting pass needed in paper.mjs. Fixed and reran. No relaxed checks.
+- Browser fixtures confirmed two paper decisions across refresh and adapter restart with $99,420 cash, six MSFT shares, $20 realized and $30 unrealized. Checked quote loss, cash and quantity feedback, duplicate lookup, cancellation rejection, original C++ trades and risk rejection. Reviewed Playwright desktop, tablet and phone captures, added mobile navigation and refined chart and order states. Axe checks passed on the tested mobile views.
+- Read-only authenticated probe saw MSFT subscription, bars, quotes and trades. The actual WSL bash scripts/chronos-local.sh run with CHRONOS_PAPER_PATH=:memory: used the existing private configuration, with no credentials or quotes recorded. Chromium confirmed a live-reference simulated MSFT buy and sale, then placed and cancelled an independent resting C++ order. Both HTTP services ready, SIGINT released 8088, 8090 and 3000. See live12. No persistent user trades or brokerage orders.
+
+Next command for local use is `bash scripts/chronos-local.sh`. Regular-session calendar coverage is 2026–2028. SQLite paper storage is experimental, separate from v4. No hosted CI, publication, merge, deployment or new release safety approval is implied.
+
+## 2026-12-20 · v1.1 · local tests PASS · authenticated IEX unverified
+
+[Execution plan](../.agent/v1.1.md) · [Setup and captures](local-terminal.md). Clean release base 858858b827eeec7f6c05b7fcd2c37e346fb44c93. Local branch codex/chronos-v1.1-terminal. No push, merge, Vercel change, release or deployment. V1.0.0 approvals remain scoped to that release.
+
+### Reproduction and checkpoints
+
+- Chromium against Next alone reproduced ERR_CONNECTION_REFUSED on 8090. Starting the adapter later did not reconnect the page. The old adapter returned ok without a gateway. A reload then showed browser connected and exchange disconnected. This reproduces the symptom without claiming to know the original machine state.
+- 183c1bd1035d6cad7204485ec7c0714a292540ca added the Linux launcher, gateway-aware adapter health and initial retries. An opened socket is never automatically resumed by the trading UI. V4 login and reconciliation stay explicit.
+- cf6e5c5cb57e9897754813dde047c3554e7c94e0 isolated IEX behind a separate origin-checked read-only socket and hardened startup and shutdown. e5f74ef82e7adf3d986a030f35b9104b41e19e26 added the research view, independent numeric ticket and fixture browser assertions. All changed web and launcher files at these checkpoints compared byte-for-byte with the Linux validation tree.
+
+### Local validation
+
+WSL Linux, Node 22.22.3, Chromium via Playwright, npm ci. Disposable archive of the release plus working sources. Unchanged C++ sources. Logs and disposable tree pointer under ignored build/v11-check.
+
+- Storage ON using the AGENTS.md CMake commands. Focused Release PosixAuthority 12/12. Full Debug, Release and ASan/UBSan each 391/391. Independent python3 scripts/check_durable_gateway.py against each gateway reached LSN 27, high-water 2 and one trade with identical final state 9ae4efb2994790d8e8599b581e32949ea66d05fa608a21ffe260f2e0b7310702.
+- npm run typecheck, lint, format:check, npm test 29/29 and npm run build passed. A scan of .next/static found neither synthetic build markers nor Alpaca credential variable names. Synthetic adapter tests cover request headers, auth denial, 429 cooldown, shared connection, malformed inputs, replacement bars, stale data, correction invalidation, reconnect and shutdown. No actual Alpaca credentials were available. Live access, entitlements and provider behavior remain unverified.
+- npm run test:e2e 5/5. Real browser sessions matched 3 of 5 units at 100 ticks, cancelled, rejected a market buy above its risk bound and marked interrupted outcomes uncertain. Separate synthetic research adapter for chart assertions, no-key buyer, 375/768/1440/1920 widths and axe checks. npm run test:recovery 1/1 with two independent runs agreeing through LSN 44, high-water 3, one trade, final state f1261020b7aea6171793a77d463eda068c934bd47e9e4ffccdb17f31d5813b53. No web tests skipped.
+- First failures retained locally. A single refused upgrade was consumed on development remount, so the test now holds the refusal until observed. A late Playwright route missed selection, then socket interception triggered closed-socket console errors. An independent fixture adapter fixed both. Axe rejected the chart image role with a focusable descendant. A labeled region passed. Typechecking caught a ProcessEnv mismatch and missing Candle import. Final reruns passed. The Linux one-command smoke confirmed both HTTP health responses and SIGINT released all three ports.
+
+### Mounted WSL follow-up
+
+The Windows-mounted dashboard announced Next readiness after 59 seconds but failed the HTTP check at the 120-second deadline. See mounted in build/v11-check. Checkpoint 50576c3787be50bab5dbaee9fcac25ab9c28e5ab changes only the Bash wrapper. It verifies a Linux-native web source snapshot for Windows drive paths. The focused rerun from the actual Windows project directory rebuilt the gateway, installed the isolated web dependencies and reached Next readiness in 516 ms after Next started. Both health endpoints returned ready. Chromium saw the simulated feed live, rested and cancelled an order, and SIGINT closed ports 8088, 8090 and 3000. See mounted-fixed. Earlier matrix results cover identical application sources.
+
+Next command is `bash scripts/chronos-local.sh` from Linux or WSL. Expect the local URL and functioning simulator without keys. For authenticated evidence configure the private root environment locally and check the same venue during active trading. The synthetic captures establish UI behavior only. Keep deployment and release decisions separate.
+
 ## 2026-12-18 · M0 PASS · M1 open
 
 Local main and cached origin/main at ed7f5f85c523674c2fa73546852afe4c1bed6274. Inspected the 335 tracked file inventory and 44 reachable commit subjects. Index initially clean. No fetch or branch change. Nine unstaged files (+429/-72) and three untracked files preceded the five setup documents.

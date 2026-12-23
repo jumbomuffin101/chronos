@@ -23,7 +23,12 @@ async function freePort() {
 }
 async function launch(t, exe, args, env, ready) {
   const child = spawn(exe, args, {
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      ...env,
+      ALPACA_API_KEY_ID: "",
+      ALPACA_API_SECRET_KEY: "",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exit = once(child, "close");
