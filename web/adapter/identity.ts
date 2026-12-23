@@ -31,6 +31,7 @@ export class Identity {
   constructor(
     path: string,
     readonly now = Date.now,
+    readonly version: 13 | 14 = 13,
   ) {
     const fresh = path === ":memory:" || !existsSync(path);
     if (fresh && path !== ":memory:") closeSync(openSync(path, "wx", 0o600));
@@ -49,10 +50,21 @@ export class Identity {
  BEGIN DELETE FROM sessions WHERE user=old.id; END;
  CREATE TRIGGER immutable_owner BEFORE UPDATE OF owner,id ON accounts
  BEGIN SELECT RAISE(ABORT,'Immutable account'); END;
- CREATE TABLE decisions(account TEXT NOT NULL REFERENCES accounts(id),seq INTEGER NOT NULL,id TEXT NOT NULL,decision TEXT NOT NULL,PRIMARY KEY(account,seq),UNIQUE(account,id)) STRICT;
- PRAGMA user_version=13; COMMIT`);
+
+ ${
+   version === 14
+     ? `ALTER TABLE accounts ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE accounts ADD COLUMN tail TEXT NOT NULL DEFAULT '';
+ CREATE TABLE executions(account TEXT NOT NULL REFERENCES accounts(id),seq INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(account,seq)) STRICT;`
+     : `CREATE TABLE decisions(account TEXT NOT NULL REFERENCES accounts(id),seq INTEGER NOT NULL,id TEXT NOT NULL,decision TEXT NOT NULL,PRIMARY KEY(account,seq),UNIQUE(account,id)) STRICT;`
+ }
+ PRAGMA user_version=${version}; COMMIT`);
+      if (version === 14) {
+        db.prepare("SELECT id,owner,seq,tail FROM accounts LIMIT 0").all();
+        db.prepare("SELECT account,seq,data FROM executions LIMIT 0").all();
+      }
       requireAccess(
-        db.prepare("PRAGMA user_version").get()?.user_version === 13 &&
+        db.prepare("PRAGMA user_version").get()?.user_version === version &&
           !db.prepare("PRAGMA foreign_key_check").get() &&
           db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
       );
@@ -142,7 +154,7 @@ export class Identity {
             .prepare("INSERT INTO users(id,name,password) VALUES(?,?,?)")
             .run(id, name, encoded);
           this.db
-            .prepare("INSERT INTO accounts VALUES(?,?)")
+            .prepare("INSERT INTO accounts(id,owner) VALUES(?,?)")
             .run(randomUUID(), id);
         } else
           requireAccess(
