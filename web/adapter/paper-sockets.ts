@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { supported, tickers, type MarketProvider, type Ticker } from "./market";
 import type { PaperAccount } from "./paper";
+import { Execution } from "./execution";
 import { parseOrder, type PaperView } from "./paper-model";
 
 export function paperSockets(provider: MarketProvider, account?: PaperAccount) {
@@ -17,7 +18,7 @@ export function paperSockets(provider: MarketProvider, account?: PaperAccount) {
 export function bindPaper(
   ws: WebSocket,
   provider: MarketProvider,
-  account: PaperAccount,
+  account: PaperAccount | Execution,
   authorize?: (active?: boolean) => string,
 ) {
   let ticker: Ticker = "AAPL",
@@ -74,13 +75,26 @@ export function bindPaper(
         });
         return;
       }
+      if (account instanceof Execution) {
+        if (
+          !command ||
+          typeof command !== "object" ||
+          (!("cancel" in command) && command.ticker !== ticker)
+        )
+          throw Error();
+        send({ result: account.submit(command, authorize) });
+        return;
+      }
       const order = parseOrder(command);
       if (order.ticker !== ticker) throw Error();
       authorize?.(true);
       send({ result: account.submit(order, authorize) });
-    } catch {
+    } catch (e) {
       send({
-        error: "Request refused. Verify ticker, quantity and request ID.",
+        error:
+          e instanceof Error && e.message === "Order capacity reached"
+            ? "Order capacity reached. Cancel an active order or inspect account limits."
+            : "Request refused. Verify ticker, quantity and request ID.",
       });
     }
   });
