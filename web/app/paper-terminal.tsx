@@ -603,10 +603,14 @@ export default function PaperTerminal() {
               <p>
                 {m.bps} bp adverse slippage · {usd(m.fee)} per fill.{" "}
                 {type === "stop"
-                  ? "DAY · Executes on the next valid quote after trigger. Buy gaps above the hold are rejected."
+                  ? "DAY · The next eligible quote after the trigger sets the price. Buys exceeding reserved cash are rejected."
                   : type === "limit"
                     ? "DAY · Fills only within your limit after slippage."
                     : ""}
+              </p>
+              <p>
+                Signing out leaves DAY orders active. Cancel them in Open
+                orders.
               </p>
             </>
           )}

@@ -56,44 +56,60 @@ for (const version of [13, 14])
           }),
         )
         .digest("base64");
-      const now = Date.parse("2026-12-21T18:00:00Z"),
-        auth = new Identity(":memory:", () => now, version);
+      let now = Date.parse("2026-12-21T18:00:00Z");
+      const open = () =>
+        new Identity(
+          version === 14 ? join(dir, "test.sqlite") : ":memory:",
+          () => now,
+          version,
+        );
+      let auth = open(),
+        observe;
+      const afterBuy = version === 14 ? "$99,899.98" : "$99,900.00";
       const quote = { at: new Date(now).toISOString(), bid: 99, ask: 100 };
       const files = await assets();
       assert.doesNotMatch(
         files.get("/client.js").data,
         /ALPACA_API_|placeholder_test_/,
       );
-      const app = secureServer(
-        auth,
-        {
-          watch(_, send) {
-            send({
-              fixture: true,
-              status: "streaming",
-              quote,
-              bars: Array.from({ length: 100 }, (_, i) => {
-                const open = 98 + i / 50 + Math.sin(i * 0.35) * 0.34,
-                  close = open + Math.cos(i * 0.38) * 0.18;
-                return {
-                  time: now / 1000 - (100 - i) * 60,
-                  open,
-                  close,
-                  high: Math.max(open, close) + 0.05,
-                  low: Math.min(open, close) - 0.05,
-                  volume: 500 + Math.round(150 * Math.sin(i)),
-                };
-              }),
-            });
-            return () => {};
+      const create = () =>
+        secureServer(
+          auth,
+          {
+            observe(send) {
+              observe = send;
+              return () => {
+                observe = undefined;
+              };
+            },
+            watch(_, send) {
+              send({
+                fixture: true,
+                status: "streaming",
+                quote,
+                bars: Array.from({ length: 100 }, (_, i) => {
+                  const open = 98 + i / 50 + Math.sin(i * 0.35) * 0.34,
+                    close = open + Math.cos(i * 0.38) * 0.18;
+                  return {
+                    time: now / 1000 - (100 - i) * 60,
+                    open,
+                    close,
+                    high: Math.max(open, close) + 0.05,
+                    low: Math.min(open, close) - 0.05,
+                    volume: 500 + Math.round(150 * Math.sin(i)),
+                  };
+                }),
+              });
+              return () => {};
+            },
+            reference: () => ({ connected: true, quote }),
           },
-          reference: () => ({ connected: true, quote }),
-        },
-        { cert, key },
-        files,
-        "Synthetic fixture",
-        { bps: 0, fee: "0" },
-      );
+          { cert, key },
+          files,
+          "Synthetic fixture",
+          version === 14 ? { bps: 1, fee: "10000" } : { bps: 0, fee: "0" },
+        );
+      let app = create();
       t.after(() => {
         app.close();
         auth.db.close();
@@ -147,7 +163,7 @@ for (const version of [13, 14])
         "rgb(255, 136, 161)",
       );
       await a.reload();
-      await a.locator(".account").filter({ hasText: "$99,900.00" }).waitFor();
+      await a.locator(".account").filter({ hasText: afterBuy }).waitFor();
       assert.match(await b.locator(".account").innerText(), /100,000\.00/);
       assert.deepEqual(
         new Set(sockets),
@@ -163,7 +179,7 @@ for (const version of [13, 14])
         await a.getByRole("button", { name: /Open orders/ }).click();
         const cancel = a.getByRole("button", { name: /Cancel MSFT/ });
         await cancel.waitFor();
-        assert.match(await a.locator(".order-list").innerText(), /95\.00/);
+        assert.match(await a.locator(".order-list").innerText(), /95\.01/);
         await b.getByRole("button", { name: /Open orders/ }).click();
         await b.getByText(/No active day orders/).waitFor();
         for (const [width, height] of [
@@ -191,20 +207,64 @@ for (const version of [13, 14])
         }
         await cancel.focus();
         await cancel.press("Enter");
+        await a
+          .locator(".feedback")
+          .filter({ hasText: "Canceled by owner" })
+          .waitFor();
+        await a.getByText(/Signing out leaves DAY orders active/).waitFor();
         await a.getByText(/No active day orders/).waitFor();
         await a.getByRole("button", { name: /^stop$/i }).click();
         await a.getByLabel("stop price").fill("105");
         await a.getByRole("button", { name: "Buy MSFT" }).click();
         await a.getByRole("button", { name: /Cancel MSFT stop/ }).waitFor();
-        await a.reload();
+        const closed = once(app.server, "close");
+        app.close();
+        await closed;
+        auth.db.close();
+        auth = open();
+        app = create();
+        app.server.listen(Number(new URL(origin).port), "127.0.0.1");
+        await once(app.server, "listening");
+        await Promise.all([a.reload(), b.reload()]);
+        await b
+          .locator(".account")
+          .filter({ hasText: "$100,000.00" })
+          .waitFor();
+        await b.getByRole("button", { name: /Open orders/ }).click();
+        await b.getByText(/No active day orders/).waitFor();
         await a.getByRole("button", { name: /Open orders/ }).click();
         await a.getByRole("button", { name: /Cancel MSFT stop/ }).waitFor();
+        await a
+          .locator(".order-list")
+          .filter({ hasText: "105.0205" })
+          .waitFor();
+        for (const ask of [105, 107]) {
+          now += 100;
+          Object.assign(quote, {
+            ask,
+            bid: ask - 1,
+            at: new Date(now).toISOString(),
+          });
+          observe("MSFT");
+          observe("MSFT");
+        }
+        await a.getByText(/No active day orders/).waitFor();
+        await a.getByRole("button", { name: /Activity/ }).click();
+        const rows = a.locator(".decision");
+        await rows.filter({ hasText: "Rejected" }).locator("summary").click();
+        await a
+          .getByText(/Stop gap exceeds reserved cash/)
+          .first()
+          .waitFor();
+        await rows.filter({ hasText: "Paper fill" }).locator("summary").click();
+        await a.getByText(/Fee \$0\.01 · Total slippage \$0\.01/).waitFor();
+        assert.equal(await rows.count(), 6);
       }
       await a.getByText("Sign out").click();
       await a.getByRole("button", { name: "Sign in" }).waitFor();
       await a.getByLabel("Username").fill("alice");
       await a.getByLabel("Password", { exact: true }).fill(password);
       await a.getByRole("button", { name: "Sign in" }).click();
-      await a.locator(".account").filter({ hasText: "$99,900.00" }).waitFor();
+      await a.locator(".account").filter({ hasText: afterBuy }).waitFor();
     },
   );
