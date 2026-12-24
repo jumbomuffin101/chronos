@@ -157,6 +157,65 @@ test("stop requires a second fresh quote, survives disconnect and refuses buy ga
   assert.equal(f.view().positions.length, 0);
   f.db.close();
 });
+test("reused provider objects cannot change retries, stop chronology or replay", async () => {
+  const f = await setup();
+  try {
+    const original = structuredClone(f.submit(stop));
+    const quote = f.ref.quote!;
+    for (const [ms, ask] of [
+      [100, 105],
+      [200, 107],
+    ]) {
+      f.advanceTo(start + ms);
+      Object.assign(quote, {
+        ask,
+        bid: ask - 1,
+        at: new Date(start + ms).toISOString(),
+      });
+      f.engine.observe("MSFT");
+      f.engine.observe("MSFT");
+      assert.deepEqual(f.submit(stop), original);
+    }
+    const history = f.view().history;
+    assert.deepEqual(
+      history.map((r) => r.quote?.ask),
+      [107, 105, 100],
+    );
+    assert.equal(history[0].message, "Stop gap exceeds reserved cash");
+    assert.equal(f.view().reserved, "0");
+    assert.equal(f.view().cash, "100000000000");
+    f.restart();
+    assert.deepEqual(f.view().history, history);
+    assert.deepEqual(f.submit(stop), original);
+  } finally {
+    f.db.close();
+  }
+});
+
+test("market execution accepts exactly ten seconds of age and rejects even one millisecond outside the window", async () => {
+  const f = await setup();
+  try {
+    for (const age of [10001, -1]) {
+      f.quote(100, 99, age);
+      const result = f.submit({ ...buy, id: "quote-age-" + age });
+      assert.equal(result.status, "rejected");
+      assert.equal(result.message, "Stale quote");
+      assert.equal(f.view().cash, "100000000000");
+      assert.deepEqual(f.view().positions, []);
+    }
+    f.quote(100, 99, 10000);
+    assert.equal(
+      f.submit({ ...buy, id: "older-than-seen" }).message,
+      "Waiting for quote",
+    );
+    f.advanceTo(start + 11000);
+    f.quote(100, 99, 10000);
+    assert.equal(f.submit(buy).status, "filled");
+  } finally {
+    f.db.close();
+  }
+});
+
 test("quote chronology, stale, crossed, duplicate, logout and offline expiry", async () => {
   const f = await setup();
   f.submit({ ...limit, level: "95000000" });

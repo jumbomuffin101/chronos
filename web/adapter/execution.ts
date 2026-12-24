@@ -380,7 +380,12 @@ export class Execution {
         this.verify();
         const input = {
           at: this.auth.now(),
-          ref: { connected: ref.connected, quote: ref.quote },
+          // A provider may reuse its quote object. Keep committed decisions
+          // and trigger timestamps independent of later feed updates.
+          ref: {
+            connected: ref.connected,
+            quote: ref.quote ? { ...ref.quote } : null,
+          },
           ticker,
           cmd,
           orderId: cmd && !("cancel" in cmd) ? randomUUID() : undefined,
