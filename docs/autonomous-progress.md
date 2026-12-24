@@ -1,5 +1,20 @@
 # Chronos execution ledger
 
+## 2026-12-24 · v1.4 deterministic verification passed, live session pending
+
+Resumed clean at `4d747be5f653d39af0603eb58f2f269e02368e85`. The operator accepted buy-stop gap rejection and continued DAY instructions after logout. Updated the ticket and contract. A reused synthetic quote changed an in-memory trigger timestamp. Copying quote fields at the decision boundary resolved the browser failure. Added direct retry/replay and freshness boundary regressions.
+
+Default Debug passed 276/276. Storage Debug, Release and ASan/UBSan each passed 391/391, POSIX authority 12/12 and independent clients 3/3. Web passed 60/60 including 18 focused tests, browser 7/7 and recovery 1/1. Build, static checks and local scans passed. See the [verification report](v1.4-validation.md) for first failures, screenshots and evidence.
+
+The market had closed early. IEX snapshot access succeeded and the disposable account rejected a closed-session order. Verify Windows and WSL synchronization and exclusive feed access before live testing. Leave v1.3 running.
+
+The operator authorized checkpointing the seven verification edits, pushing the feature branch and opening a PR for hosted CI. The backup checksums matched, the tested web sources matched the workspace and the focused recheck passed 18/18. The two code checkpoints are:
+
+- `98f396836e905fdd59088c8c775345759cee4d01` — Copy quote values and verify retry, chronology, replay and freshness boundaries.
+- `21806f7dbeeca342c25a3e4b66c487d6ef7f7d01` — Explain DAY instructions and exercise two isolated browser profiles across restart.
+
+Review the hosted checks on the PR against main (`db0af4f215a7ffae73f15544f47bef774de7f34c` at checkpoint). This record covers local evidence only. Merge, deployment, migration and release remain outside the approval.
+
 ## 2026-12-23 · v1.4 authenticated paper execution · Local checkpoint PASS
 
 The user authorized local checkpoints only. All 15 modified and four untracked inputs were backed up with SHA-256 checksums under `build/v14/precommit-1798065960389/`. This ledger update follows five scoped commits.
