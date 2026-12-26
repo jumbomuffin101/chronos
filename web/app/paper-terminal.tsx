@@ -2,6 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   eastern,
+  modeled,
+  level,
+  type Kind,
   referenceStatus,
   micros,
   usd,
@@ -47,7 +50,15 @@ export function Icon({
     </svg>
   );
 }
-function History({ data }: { data?: PaperView }) {
+function History({
+  data,
+  cancel,
+  busy,
+}: {
+  data?: PaperView;
+  cancel: (id: string) => void;
+  busy: boolean;
+}) {
   const [tab, setTab] = useState("Positions");
   return (
     <section id="paper-positions" className="panel holdings">
@@ -55,6 +66,9 @@ function History({ data }: { data?: PaperView }) {
         {["Positions", "Open orders", "Activity"].map((n) => (
           <button key={n} onClick={() => setTab(n)} aria-pressed={tab === n}>
             {n}
+            {n === "Open orders" && data?.active && (
+              <small>{data.active.length}</small>
+            )}
             {n === "Positions" && data && (
               <small>{data.positions.length}</small>
             )}
@@ -71,6 +85,11 @@ function History({ data }: { data?: PaperView }) {
                 <b>{p.ticker}</b>
                 <span>
                   Shares<strong>{shares(p.quantity)}</strong>
+                  {p.reserved !== undefined && (
+                    <small>
+                      {p.quantity - p.reserved} free · {p.reserved} held
+                    </small>
+                  )}
                 </span>
                 <span>
                   Avg. cost<strong>{usd(p.average)}</strong>
@@ -89,10 +108,65 @@ function History({ data }: { data?: PaperView }) {
           <p>Your first paper purchase will appear here.</p>
         )
       ) : tab === "Open orders" ? (
-        <p>
-          No open orders. Paper market orders fill in full or are rejected
-          immediately. Only resting exchange orders can be canceled.
-        </p>
+        data.active ? (
+          data.active.length ? (
+            <div className="order-list">
+              {data.active.map((r) => (
+                <article key={r.orderId}>
+                  <div>
+                    <b>
+                      {r.ticker} · {r.side} {r.quantity}
+                    </b>
+                    <small>
+                      {r.kind} {usd(r.level)} · DAY
+                    </small>
+                  </div>
+                  <div>
+                    <b>{r.status}</b>
+                    <small>{r.message}</small>
+                  </div>
+                  <div>
+                    <b>
+                      {r.side === "buy" ? usd(r.hold) : r.quantity + " shares"}
+                    </b>
+                    <small>Reserved</small>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => cancel(r.orderId!)}
+                    aria-label={
+                      "Cancel " + r.ticker + " " + r.kind + " " + r.orderId
+                    }
+                  >
+                    Cancel
+                  </button>
+                  <details>
+                    <summary>Order details</summary>
+                    <p>
+                      {eastern(r.created!)} · {r.orderId} · v{r.version}{" "}
+                      {r.trigger &&
+                        " · Trigger bid / ask " +
+                          usd(micros(r.trigger.bid)) +
+                          " / " +
+                          usd(micros(r.trigger.ask))}
+                    </p>
+                  </details>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p>
+              No active day orders. Unfilled limits and stops appear here until
+              the session closes.
+            </p>
+          )
+        ) : (
+          <p>
+            No open orders. Paper market orders fill in full or are rejected
+            immediately. Only resting exchange orders can be canceled.
+          </p>
+        )
       ) : (
         <>
           <p>
@@ -100,7 +174,7 @@ function History({ data }: { data?: PaperView }) {
             Eastern time
           </p>
           {data.history.map((r) => (
-            <details className="decision" key={r.id}>
+            <details className="decision" key={r.id + "-" + r.version}>
               <summary>
                 <b>{r.ticker}</b>
                 <span className={r.side}>
@@ -108,7 +182,11 @@ function History({ data }: { data?: PaperView }) {
                 </span>
                 <span>{r.price ? usd(r.price) : "—"}</span>
                 <strong className={r.status === "filled" ? "buy" : "warn"}>
-                  {r.status === "filled" ? "Paper fill" : "Rejected"}
+                  {r.status === "filled"
+                    ? "Paper fill"
+                    : r.status === "rejected"
+                      ? "Rejected"
+                      : r.status}
                 </strong>
                 <time
                   dateTime={new Date(r.at).toISOString()}
@@ -128,7 +206,31 @@ function History({ data }: { data?: PaperView }) {
                 ) : (
                   "unavailable"
                 )}{" "}
-                · Request {r.id}
+                · Request {r.request ?? r.id}
+                {r.kind && (
+                  <>
+                    {" "}
+                    · {r.kind} {r.level && usd(r.level)} · {r.orderId} · v
+                    {r.version} · Created {eastern(r.created!)}{" "}
+                    {r.trigger && (
+                      <>
+                        {" "}
+                        · Trigger {eastern(r.triggerAt!)} at{" "}
+                        {usd(
+                          micros(
+                            r.side === "buy" ? r.trigger.ask : r.trigger.bid,
+                          ),
+                        )}
+                      </>
+                    )}{" "}
+                    {r.fee && (
+                      <>
+                        {" "}
+                        · Fee {usd(r.fee)} · Total slippage {usd(r.slip)}
+                      </>
+                    )}
+                  </>
+                )}
               </p>
             </details>
           ))}
@@ -147,19 +249,31 @@ function summary(r: Decision) {
         r.ticker +
         " at " +
         usd(r.price)
-    : "Rejected · " + r.ticker + " · " + decisionMessage(r);
+    : r.status !== "rejected"
+      ? r.ticker + " · " + r.status + " · " + r.message
+      : "Rejected · " + r.ticker + " · " + decisionMessage(r);
 }
 export default function PaperTerminal() {
   const { connectSocket, pendingKey } = useConnection();
-  const [ticker, select] = useState<Ticker>("MSFT"),
+  const [ticker, setTicker] = useState<Ticker>("MSFT"),
     [account, setAccount] = useState<PaperView>(),
     [side, setSide] = useState<"buy" | "sell">("buy"),
+    [kind, setKind] = useState<Kind>("market"),
+    [target, setTarget] = useState(""),
     [qty, setQty] = useState("1"),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [skew, setSkew] = useState(false),
     [locked, setLocked] = useState(false),
     [online, setOnline] = useState(false);
+  function select(t: Ticker) {
+    if (t !== ticker) {
+      setTarget("");
+      setNotice("");
+      setTicker(t);
+    }
+  }
+  const latest = useRef<string>("");
   const socket = useRef<WebSocket | null>(null);
   useEffect(() => {
     let disposed = false,
@@ -196,7 +310,18 @@ export default function PaperTerminal() {
           return;
         }
         const id = sessionStorage.getItem(pendingKey);
-        if (v.result?.id === id || v.lookup === id || v.error) {
+        const newest = v.history[0];
+        if (v.active && newest) {
+          const version = newest.orderId + "-" + newest.version;
+          if (latest.current && latest.current !== version && !id)
+            setNotice(summary(newest));
+          latest.current = version;
+        }
+        if (
+          (v.result?.request ?? v.result?.id) === id ||
+          v.lookup === id ||
+          v.error
+        ) {
           setNotice(
             v.result
               ? summary(v.result)
@@ -238,19 +363,49 @@ export default function PaperTerminal() {
       : null;
   const quantity =
     /^[1-9]\d{0,5}$/.test(qty) && Number(qty) <= 100000 ? Number(qty) : 0;
-  const total = price && quantity ? price * BigInt(quantity) : null;
+  const m = data?.model,
+    type = m ? kind : "market",
+    bound = type === "market" ? null : level(target);
+  const estimate = type === "limit" ? bound : type === "stop" ? bound : price;
+  const unit =
+    estimate && m && type !== "limit"
+      ? modeled(estimate, buy, m).price
+      : estimate;
+  const total =
+    unit && quantity
+      ? unit * BigInt(quantity) + (buy ? 1n : -1n) * BigInt(m?.fee ?? 0)
+      : null;
+  const free = data ? BigInt(data.cash) - BigInt(data.reserved ?? 0) : null;
+  const available =
+    held - (data?.positions.find((p) => p.ticker === ticker)?.reserved ?? 0);
+  function cancel(cancel: string) {
+    const ws = socket.current;
+    if (
+      !data ||
+      busy ||
+      sessionStorage.getItem(pendingKey) ||
+      ws?.readyState !== WebSocket.OPEN
+    )
+      return;
+    const id = crypto.randomUUID();
+    sessionStorage.setItem(pendingKey, id);
+    setBusy(true);
+    ws.send(JSON.stringify({ id, cancel }));
+  }
   const error = !data
     ? "Connecting to local account…"
     : data.reason ||
       (!quantity
         ? "Enter 1–100,000 whole shares"
-        : !buy && quantity > held
-          ? "Insufficient shares"
-          : buy && total && total > BigInt(data.cash)
-            ? "Insufficient buying power"
-            : buy && quantity + held > 100000
-              ? "Position limit exceeded"
-              : "");
+        : type !== "market" && !bound
+          ? "Enter a positive USD price (up to 6 decimals)"
+          : !buy && quantity > available
+            ? "Insufficient shares"
+            : buy && total && total > free!
+              ? "Insufficient buying power"
+              : buy && quantity + held > 100000
+                ? "Position limit exceeded"
+                : "");
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const ws = socket.current;
@@ -266,7 +421,15 @@ export default function PaperTerminal() {
     sessionStorage.setItem(pendingKey, id);
     setBusy(true);
     setNotice("");
-    ws.send(JSON.stringify({ id, side, ticker, quantity }));
+    ws.send(
+      JSON.stringify({
+        id,
+        side,
+        ticker,
+        quantity,
+        ...(m ? { kind: type, level: bound?.toString() } : {}),
+      }),
+    );
   }
   return (
     <div className="paper-shell">
@@ -288,8 +451,8 @@ export default function PaperTerminal() {
         </div>
         {(
           [
-            ["Available cash", data?.cash],
-            ["Buying power", data?.cash],
+            [m ? "Total cash" : "Available cash", data?.cash],
+            ["Buying power", free?.toString()],
             ["Unrealized P&L", data?.unrealized],
             ["Realized P&L", data?.realized],
           ] as const
@@ -339,9 +502,48 @@ export default function PaperTerminal() {
               </button>
             ))}
           </div>
-          <div className="pair">
-            Order type <b>Market</b>
-          </div>
+          {m ? (
+            <>
+              <div className="kinds" role="group" aria-label="Order type">
+                {(["market", "limit", "stop"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={k === kind}
+                    onClick={() => {
+                      setKind(k);
+                      setTarget("");
+                      setNotice("");
+                    }}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+              {type !== "market" && (
+                <label>
+                  {type === "limit" ? "Limit" : "Stop"} price
+                  <div className="amount">
+                    <input
+                      aria-label={type + " price"}
+                      inputMode="decimal"
+                      maxLength={15}
+                      disabled={busy}
+                      placeholder="0.00"
+                      value={target}
+                      onChange={(e) => setTarget(e.target.value)}
+                    />
+                    USD
+                  </div>
+                </label>
+              )}
+            </>
+          ) : (
+            <div className="pair">
+              Order type <b>Market</b>
+            </div>
+          )}
           <label>
             Quantity
             <div className="amount">
@@ -390,11 +592,37 @@ export default function PaperTerminal() {
             </div>
           </div>
           <div className="pair">
-            {buy ? "Buying power" : "Shares held"}{" "}
-            <b>{buy ? usd(data?.cash) : data ? shares(held) : "—"}</b>
+            {buy ? "Buying power" : m ? "Free shares" : "Shares held"}{" "}
+            <b>{buy ? usd(free) : data ? shares(available) : "—"}</b>
           </div>
+          {m && (
+            <>
+              <div className="pair">
+                Reserved cash <b>{usd(data?.reserved)}</b>
+              </div>
+              <p>
+                {m.bps} bp adverse slippage · {usd(m.fee)} per fill.{" "}
+                {type === "stop"
+                  ? "DAY · The next eligible quote after the trigger sets the price. Buys exceeding reserved cash are rejected."
+                  : type === "limit"
+                    ? "DAY · Fills only within your limit after slippage."
+                    : ""}
+              </p>
+              <p>
+                Signing out leaves DAY orders active. Cancel them in Open
+                orders.
+              </p>
+            </>
+          )}
           <div className="pair estimate">
-            Est. {buy ? "cost" : "proceeds"} <strong>{usd(total)}</strong>
+            {type === "limit"
+              ? buy
+                ? "Max."
+                : "Min."
+              : type === "stop"
+                ? "At stop ·"
+                : "Est."}{" "}
+            {buy ? "cost" : "proceeds"} <strong>{usd(total)}</strong>
           </div>
           <button
             className={"execute " + side}
@@ -426,7 +654,7 @@ export default function PaperTerminal() {
               " Ahead-of-clock timestamps pause trading. Check the system and WSL clocks."}
           </p>
         </form>
-        <History data={data} />
+        <History data={data} cancel={cancel} busy={busy} />
       </div>
     </div>
   );

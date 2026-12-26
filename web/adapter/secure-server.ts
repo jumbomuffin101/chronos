@@ -4,6 +4,8 @@ import type { IncomingMessage } from "node:http";
 import type { TLSSocket } from "node:tls";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Identity, token, digest, requireAccess, type Owner } from "./identity";
+import { Execution, model } from "./execution";
+import { tickers, type Ticker } from "./market";
 import { PaperAccount } from "./paper";
 import { bindPaper } from "./paper-sockets";
 import { supported, type MarketProvider } from "./market";
@@ -40,6 +42,7 @@ export function secureServer(
   tls: { key: Buffer; cert: Buffer },
   assets: Map<string, { type: string; data: string }>,
   source: "Alpaca IEX" | "Synthetic fixture" = "Alpaca IEX",
+  config = model(),
 ) {
   const cert = new X509Certificate(tls.cert);
   requireAccess(
@@ -52,7 +55,33 @@ export function secureServer(
     string,
     { sid: string; path: string; expiry: number }
   >();
-  const books = new Map<string, PaperAccount>();
+  const books = new Map<string, PaperAccount | Execution>();
+  const advanced = auth.version === 14;
+  const reference = (t: Ticker) =>
+    provider.reference?.(t) ?? { connected: false, quote: null };
+  function load(account: string) {
+    const b = new Execution(auth, account, reference, source, config);
+    books.set(account, b);
+    return b;
+  }
+  if (advanced)
+    auth.transaction(() => {
+      for (const row of auth.db.prepare("SELECT id FROM accounts").all())
+        load(String(row.id));
+    });
+  const stops: (() => void)[] = [];
+  function evaluate(t?: Ticker) {
+    for (const b of books.values())
+      if (b instanceof Execution) {
+        try {
+          if (t) b.observe(t);
+          else b.expire();
+        } catch {
+          /* Disabled owners cannot execute. Failed writers latch closed. */
+        }
+      }
+  }
+
   function authorize(owner: Owner, active = false) {
     const current = auth.owner(owner.sid, active);
     requireAccess(
@@ -87,9 +116,20 @@ export function secureServer(
       req.headers.origin !== undefined
     )
       requireAccess(req.headers.origin === "https://" + authority);
+    // Chrome may classify opening a link as cross-site, even on reload.
+    // Only the fixed, session-independent HTML shell is a navigation target.
+    const site = req.headers["sec-fetch-site"];
+    const openShell =
+      site === "cross-site" &&
+      req.method === "GET" &&
+      req.url === "/" &&
+      req.headers.origin === undefined &&
+      req.headers.upgrade === undefined &&
+      req.headers["sec-fetch-mode"] === "navigate" &&
+      req.headers["sec-fetch-dest"] === "document" &&
+      req.headers["sec-fetch-user"] === "?1";
     requireAccess(
-      !req.headers["sec-fetch-site"] ||
-        ["same-origin", "none"].includes(req.headers["sec-fetch-site"]),
+      !site || site === "same-origin" || site === "none" || openShell,
     );
     if (Date.now() - start >= 1000) {
       start = Date.now();
@@ -127,6 +167,8 @@ export function secureServer(
         const path = req.url ?? "";
         const file = assets.get(path);
         if (file && req.method === "GET") {
+          if (path === "/")
+            res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
           res.setHeader("Content-Type", file.type);
           res.end(file.data);
           return;
@@ -202,6 +244,17 @@ export function secureServer(
       }
     },
   );
+  if (advanced)
+    server.once("listening", () => {
+      evaluate();
+      if (provider.observe) stops.push(provider.observe(evaluate));
+      for (const t of tickers)
+        stops.push(
+          provider.watch(t, () => {
+            if (!provider.observe) evaluate(t);
+          }),
+        );
+    });
   server.maxConnections = 64;
   server.setTimeout(15000);
   const wss = new WebSocketServer({
@@ -243,6 +296,7 @@ export function secureServer(
         ws.once("close", () => {
           sockets.delete(ws);
           if (
+            !advanced &&
             !Array.from(sockets.values()).some(
               (o) => o.account === owner.account,
             )
@@ -257,6 +311,7 @@ export function secureServer(
             if (!book) {
               book = auth.transaction(() => {
                 guard();
+                if (advanced) return load(account);
                 return new PaperAccount(
                   { db: auth.db, account },
                   (t) =>
@@ -311,11 +366,15 @@ export function secureServer(
       socket.destroy();
     }
   });
-  const timer = setInterval(sweep, 500).unref();
+  const timer = setInterval(() => {
+    sweep();
+    if (advanced) evaluate();
+  }, 500).unref();
   return {
     server,
     close() {
       clearInterval(timer);
+      for (const stop of stops) stop();
       for (const ws of sockets.keys()) ws.terminate();
       wss.close();
       server.close();

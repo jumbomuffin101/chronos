@@ -1,5 +1,78 @@
 # Chronos execution ledger
 
+## 2026-12-26 · PR #3 follow-up
+
+The operator confirmed personal registration, sign-in and the advanced ticket in Windows Chrome. The WSL launcher and active-store checks are in `3c63dc2`, entry proof renewal in `8991b6b` and root navigation in `8f7c8a9`. A Windows checkout with autocrlf enabled reproduced the LF launcher byte for byte.
+
+An isolated Linux run with Node 22 passed 22 focused tests, two secure browser tests, typecheck, lint, formatting, 60 web tests, production build, seven browser/launcher tests and one durable recovery test with matching replay states. Focused counts overlap the full suites. The source and browser asset scan found no matching local provider credentials, key or database signatures. The running installation was left in place.
+
+Next, check both hosted workflows on the updated branch. Live IEX execution remains a mandatory separate release gate.
+
+## 2026-12-26 · Root navigation in Windows Chrome
+
+Normal Chrome returned 403 twice for GET / with cross-site, navigate, document and user activation. The comparison Chrome profile sent site none and received 200. Both had valid loopback, SNI and Host, with no Origin or cookie. The served client matched the installed sources. The Fetch Metadata guard ran before the static HTML lookup.
+
+Allow only that exact user-activated cross-site document GET without Origin or Upgrade. Isolate the opener and retain all private checks. Temporary diagnostics were removed from the final process. The first two new assertions failed because the HTTPS test server used an empty asset map. With the real assets, 22 focused tests and both HTTPS browser tests passed. Full web 60/60, browser and launcher 7/7, recovery 1/1, typecheck, lint, format and build passed. No skipped tests.
+
+Verified direct navigation, reload and recovery of the original refusal tab in normal Windows Chrome. Installed Chrome with a disposable identity verified registration, login, secure cookie, portfolio, order controls, both WebSockets, refresh and logout. Matching navigation metadata now returns 200 for / and 403 for /session. Verified private backups before restarts, original database rows and v1.3 checksum afterward. One disposable identity was added and signed out. Leave v1.4 running locally. Changes await review and Git authorization. Live fills remain pending.
+
+## 2026-12-26 · v1.4 invitation and Windows Chrome verification
+
+The WSL repository CLI and the installed service resolved to the same Linux schema-14 database. An outstanding unexpired invitation existed at inspection. An anonymous form can outlive its ten-minute cookie even while a fifteen-minute invitation remains usable. In installed Windows Chrome 159, removing only that cookie reproduced HTTP 403 with the invitation still present. Reloading the form and submitting the same code returned 200. The original user's request was not captured, so its exact cause is unknown.
+
+The client now obtains a same-origin entry proof immediately before posting login or signup, checks the pasted code shape and distinguishes registration errors. The server's checks are unchanged. The new invite-active launcher mode checks the running installation and its open SQLite file. A private SQLite backup was verified before each restart. Two disposable identities were created during the before/after checks. All prior user, account, invitation and execution rows remained intact. No new sessions remained after logout. The v1.3 database checksum from this investigation, installation, TLS files and provider configuration were unchanged.
+
+Installed Chrome verified trusted HTTPS, active-database invitation creation and redemption, login after entry cookie loss, revocation, authenticated paper and market sockets, $100,000 initial cash, ticket controls and persistence across refresh and restart. Focused tests passed 22/22 and authenticated browsers 2/2. Full web passed 60/60, browser/launcher 7/7 and recovery 1/1, with typecheck, lint, formatting and build passing. The first CLI probe failed to extract a code from formatted terminal output. Subsequent checks stripped terminal formatting in memory and verified membership in SQLite without logging secrets.
+
+Leave v1.4 on loopback. Use the [private registration procedure](v1.4-execution.md) for personal enrollment. These local changes remain outside the hosted PR. Live-market execution is still pending.
+
+## 2026-12-24 · Windows and WSL startup investigation
+
+Started at `80bc1f278de9cb8e285a459dfe3ddfdf981cd9d0` on the v1.4 feature branch. Both native Windows commands failed the directory-mode guard before database access. The Windows home lacked the Linux TLS pair and the shared npm tree contained Windows esbuild. Added a [WSL launcher and troubleshooting guide](v1.4-execution.md) and stage-specific startup errors. Installed the private Linux copy. Backup checksums and regression logs are under ignored `build/v14/startup.M9Vpkm/`.
+
+Linux Node 22.22.3 passed typecheck, lint, format, build, 60 web tests, seven browser/launcher tests and one recovery test with two matching LSN 44 results. Disposable CLI tests verified invitation output in a private TTY, refusal without a TTY, missing TLS diagnostics and port contention. Windows TLS 1.3 with the correct SNI reached v1.3 over loopback. Normal Chrome reached HTTPS but automated navigation received an application refusal. Direct-origin probes returned 200 and cross-site probes returned 403. W32Time reported unsynchronized. IEX snapshot access succeeded after the early close. No live fills.
+
+Next obtain explicit approval for clock resynchronization and the exclusive handoff from v1.3. Verify v1.4 in Windows Chrome after handoff. Keep live execution pending synchronized clocks and a fresh regular-session stream.
+
+## 2026-12-24 · v1.4 deterministic verification passed, live session pending
+
+Resumed clean at `4d747be5f653d39af0603eb58f2f269e02368e85`. The operator accepted buy-stop gap rejection and continued DAY instructions after logout. Updated the ticket and contract. A reused synthetic quote changed an in-memory trigger timestamp. Copying quote fields at the decision boundary resolved the browser failure. Added direct retry/replay and freshness boundary regressions.
+
+Default Debug passed 276/276. Storage Debug, Release and ASan/UBSan each passed 391/391, POSIX authority 12/12 and independent clients 3/3. Web passed 60/60 including 18 focused tests, browser 7/7 and recovery 1/1. Build, static checks and local scans passed. See the [verification report](v1.4-validation.md) for first failures, screenshots and evidence.
+
+The market had closed early. IEX snapshot access succeeded and the disposable account rejected a closed-session order. Verify Windows and WSL synchronization and exclusive feed access before live testing. Leave v1.3 running.
+
+The operator authorized checkpointing the seven verification edits, pushing the feature branch and opening a PR for hosted CI. The backup checksums matched, the tested web sources matched the workspace and the focused recheck passed 18/18. The two code checkpoints are:
+
+- `98f396836e905fdd59088c8c775345759cee4d01` — Copy quote values and verify retry, chronology, replay and freshness boundaries.
+- `21806f7dbeeca342c25a3e4b66c487d6ef7f7d01` — Explain DAY instructions and exercise two isolated browser profiles across restart.
+
+Review the hosted checks on the PR against main (`db0af4f215a7ffae73f15544f47bef774de7f34c` at checkpoint). This record covers local evidence only. Merge, deployment, migration and release remain outside the approval.
+
+## 2026-12-23 · v1.4 authenticated paper execution · Local checkpoint PASS
+
+The user authorized local checkpoints only. All 15 modified and four untracked inputs were backed up with SHA-256 checksums under `build/v14/precommit-1798065960389/`. This ledger update follows five scoped commits.
+
+- `e56993d9e2a8188e5109c0e5d48188a6c7f64505` — Implement fixed-point paper orders, reservations and verified SQLite replay
+- `e5e7e73ec9205ccec2bbf29f116f0d919c6c18a6` — Evaluate DAY orders on IEX observations behind authenticated loopback sockets
+- `084ad30d965637896d8f74f9af30bff414ce0a5b` — Show advanced paper tickets, holds and cancelable orders in the terminal
+- `3850f1fddd82b4951778b4528d1ed3319e10ad51` — Exercise paper lifecycle, storage faults, calendar boundaries and tenant isolation
+- `7a13b3116b28bc6cc7d03fc1ad3a55346b8a4994` — Document v1.4 execution policy, isolated setup and checkpoint validation
+
+Review reproduced a missing execution insert with SQLite RAISE(IGNORE). The writer now verifies the prior tail, exactly one new row, the account head and the persisted payload digest before commit. The three added tests cover skipped writes, changed or missing rows and DAY holds at early, summer and winter closes. The first expiry assertion incorrectly treated the last valid quote timestamp as durable. The corrected test checks its reset and compares all other fields.
+
+Final WSL rerun passed 58/58 web, 16/16 focused execution and HTTPS, 7/7 browser and 1/1 recovery with no skips. npm ci, typecheck, lint, formatting and build passed. Each storage preset passed 391/391, PosixAuthority 12/12 and independent clients 3/3. The [report](v1.4-validation.md) identifies logs and screenshots. Reviewed files and browser assets passed the local credential scan. No native changes, portfolio migration or live order placement.
+
+Next verify live-session behavior using disposable accounts and an exclusive local feed window. Keep the existing service running until the operator schedules the window. No push, merge, deployment or release authorization.
+
+### Original implementation evidence
+
+Started on merged PR #2 at `db0af4f215a7ffae73f15544f47bef774de7f34c` on the new local branch `codex/chronos-v1.4-execution`. Clean Windows index and worktree at branch creation. All ten WSL differences matched the index after CRLF normalization. No reset, normalization or existing account cutover. The running v1.3 service remains separate.
+
+The [execution contract](v1.4-execution.md) records DAY orders, post-logout processing, reservations, costs, recovery and schema isolation. [Validation and release checklist](v1.4-validation.md) records the first fixture failure and resolution, timings, screenshots and local limitations. WSL Node 22.22.3 passed 55 web, 7 browser and one two-run recovery test. Storage Debug, Release and ASan/UBSan passed 391/391 each, PosixAuthority 12/12 and independent clients 3/3. Evidence stays under ignored `build/v14/`.
+
+Reproduce the focused checks with `cd web && node --import tsx --test adapter/execution.test.ts adapter/secure.test.ts` (13 tests originally, 16 after review). Only a read-only IEX snapshot and closed-market refusal were checked against the real provider environment. No live v1.4 fill, migration, staging, hosted CI or release. Keep the v1.3 service and real portfolio untouched.
+
 ## 2026-12-22 · v1.3 live integration · PASS locally
 
 Started clean at `d3f8195de70e463b0835e442454631eb0abf724d` on `codex/chronos-v1.3-auth`. [Verification report, screenshots and evidence](v1.3-live-verification.md). A dedicated WSL browser trust store accepted the loopback HTTPS service with normal validation. Two disposable profiles traded against live IEX observations. Identical IDs remained isolated, retries were idempotent, private state persisted and both streams reconnected after a process restart. Verified idle expiry by aging only a disposable session record. The v1.2 ledger was outside the test homes.
