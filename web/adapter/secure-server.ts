@@ -116,9 +116,20 @@ export function secureServer(
       req.headers.origin !== undefined
     )
       requireAccess(req.headers.origin === "https://" + authority);
+    // Chrome may classify opening a link as cross-site, even on reload.
+    // Only the fixed, session-independent HTML shell is a navigation target.
+    const site = req.headers["sec-fetch-site"];
+    const openShell =
+      site === "cross-site" &&
+      req.method === "GET" &&
+      req.url === "/" &&
+      req.headers.origin === undefined &&
+      req.headers.upgrade === undefined &&
+      req.headers["sec-fetch-mode"] === "navigate" &&
+      req.headers["sec-fetch-dest"] === "document" &&
+      req.headers["sec-fetch-user"] === "?1";
     requireAccess(
-      !req.headers["sec-fetch-site"] ||
-        ["same-origin", "none"].includes(req.headers["sec-fetch-site"]),
+      !site || site === "same-origin" || site === "none" || openShell,
     );
     if (Date.now() - start >= 1000) {
       start = Date.now();
@@ -156,6 +167,8 @@ export function secureServer(
         const path = req.url ?? "";
         const file = assets.get(path);
         if (file && req.method === "GET") {
+          if (path === "/")
+            res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
           res.setHeader("Content-Type", file.type);
           res.end(file.data);
           return;

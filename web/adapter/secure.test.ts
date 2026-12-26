@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { Identity, idle, token } from "./identity";
 import { host, secureServer } from "./secure-server";
+import { assets } from "./secure-assets";
 import type { PaperView } from "./paper-model";
 
 for (const version of [13, 14] as const)
@@ -62,7 +63,7 @@ for (const version of [13, 14] as const)
           }),
         },
         { cert, key },
-        new Map(),
+        await assets(),
         "Synthetic fixture",
         { bps: 0, fee: "0" },
       );
@@ -148,6 +149,59 @@ for (const version of [13, 14] as const)
       }
       const alice = client(),
         bob = client();
+      const navigation = {
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-User": "?1",
+      };
+      async function documentRequest(path: string, headers = {}) {
+        return new Promise<number>((resolve, reject) => {
+          const req = request(
+            {
+              hostname: "127.0.0.1",
+              servername: host,
+              port,
+              ca: cert,
+              path,
+              headers: { Host: authority, ...navigation, ...headers },
+            },
+            (res) => {
+              res.resume();
+              if (res.statusCode === 200) {
+                assert.match(res.headers["content-type"] ?? "", /^text\/html/);
+                assert.equal(res.headers["set-cookie"], undefined);
+                assert.equal(
+                  res.headers["cross-origin-opener-policy"],
+                  "same-origin",
+                );
+              }
+              resolve(res.statusCode!);
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        });
+      }
+      assert.equal(await documentRequest("/"), 200);
+      for (const path of [
+        "/session",
+        "/client.js",
+        "/terminal.css",
+        "/paper",
+        "/market",
+        "/?next=/session",
+      ]) {
+        assert.equal(await documentRequest(path), 403);
+      }
+      for (const headers of [
+        { "Sec-Fetch-User": "?0" },
+        { "Sec-Fetch-Mode": "cors" },
+        { "Sec-Fetch-Dest": "iframe" },
+        { Origin: "https://evil.test" },
+        { Host: "other.localhost:" + port },
+      ])
+        assert.equal(await documentRequest("/", headers), 403);
       assert.equal(
         (
           await alice.call("/session", undefined, {
