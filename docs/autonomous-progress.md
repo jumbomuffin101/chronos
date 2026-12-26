@@ -1,5 +1,39 @@
 # Chronos execution ledger
 
+## 2026-12-26 · PR #3 follow-up
+
+The operator confirmed personal registration, sign-in and the advanced ticket in Windows Chrome. The WSL launcher and active-store checks are in `3c63dc2`, entry proof renewal in `8991b6b` and root navigation in `8f7c8a9`. A Windows checkout with autocrlf enabled reproduced the LF launcher byte for byte.
+
+An isolated Linux run with Node 22 passed 22 focused tests, two secure browser tests, typecheck, lint, formatting, 60 web tests, production build, seven browser/launcher tests and one durable recovery test with matching replay states. Focused counts overlap the full suites. The source and browser asset scan found no matching local provider credentials, key or database signatures. The running installation was left in place.
+
+Next, check both hosted workflows on the updated branch. Live IEX execution remains a mandatory separate release gate.
+
+## 2026-12-26 · Root navigation in Windows Chrome
+
+Normal Chrome returned 403 twice for GET / with cross-site, navigate, document and user activation. The comparison Chrome profile sent site none and received 200. Both had valid loopback, SNI and Host, with no Origin or cookie. The served client matched the installed sources. The Fetch Metadata guard ran before the static HTML lookup.
+
+Allow only that exact user-activated cross-site document GET without Origin or Upgrade. Isolate the opener and retain all private checks. Temporary diagnostics were removed from the final process. The first two new assertions failed because the HTTPS test server used an empty asset map. With the real assets, 22 focused tests and both HTTPS browser tests passed. Full web 60/60, browser and launcher 7/7, recovery 1/1, typecheck, lint, format and build passed. No skipped tests.
+
+Verified direct navigation, reload and recovery of the original refusal tab in normal Windows Chrome. Installed Chrome with a disposable identity verified registration, login, secure cookie, portfolio, order controls, both WebSockets, refresh and logout. Matching navigation metadata now returns 200 for / and 403 for /session. Verified private backups before restarts, original database rows and v1.3 checksum afterward. One disposable identity was added and signed out. Leave v1.4 running locally. Changes await review and Git authorization. Live fills remain pending.
+
+## 2026-12-26 · v1.4 invitation and Windows Chrome verification
+
+The WSL repository CLI and the installed service resolved to the same Linux schema-14 database. An outstanding unexpired invitation existed at inspection. An anonymous form can outlive its ten-minute cookie even while a fifteen-minute invitation remains usable. In installed Windows Chrome 159, removing only that cookie reproduced HTTP 403 with the invitation still present. Reloading the form and submitting the same code returned 200. The original user's request was not captured, so its exact cause is unknown.
+
+The client now obtains a same-origin entry proof immediately before posting login or signup, checks the pasted code shape and distinguishes registration errors. The server's checks are unchanged. The new invite-active launcher mode checks the running installation and its open SQLite file. A private SQLite backup was verified before each restart. Two disposable identities were created during the before/after checks. All prior user, account, invitation and execution rows remained intact. No new sessions remained after logout. The v1.3 database checksum from this investigation, installation, TLS files and provider configuration were unchanged.
+
+Installed Chrome verified trusted HTTPS, active-database invitation creation and redemption, login after entry cookie loss, revocation, authenticated paper and market sockets, $100,000 initial cash, ticket controls and persistence across refresh and restart. Focused tests passed 22/22 and authenticated browsers 2/2. Full web passed 60/60, browser/launcher 7/7 and recovery 1/1, with typecheck, lint, formatting and build passing. The first CLI probe failed to extract a code from formatted terminal output. Subsequent checks stripped terminal formatting in memory and verified membership in SQLite without logging secrets.
+
+Leave v1.4 on loopback. Use the [private registration procedure](v1.4-execution.md) for personal enrollment. These local changes remain outside the hosted PR. Live-market execution is still pending.
+
+## 2026-12-24 · Windows and WSL startup investigation
+
+Started at `80bc1f278de9cb8e285a459dfe3ddfdf981cd9d0` on the v1.4 feature branch. Both native Windows commands failed the directory-mode guard before database access. The Windows home lacked the Linux TLS pair and the shared npm tree contained Windows esbuild. Added a [WSL launcher and troubleshooting guide](v1.4-execution.md) and stage-specific startup errors. Installed the private Linux copy. Backup checksums and regression logs are under ignored `build/v14/startup.M9Vpkm/`.
+
+Linux Node 22.22.3 passed typecheck, lint, format, build, 60 web tests, seven browser/launcher tests and one recovery test with two matching LSN 44 results. Disposable CLI tests verified invitation output in a private TTY, refusal without a TTY, missing TLS diagnostics and port contention. Windows TLS 1.3 with the correct SNI reached v1.3 over loopback. Normal Chrome reached HTTPS but automated navigation received an application refusal. Direct-origin probes returned 200 and cross-site probes returned 403. W32Time reported unsynchronized. IEX snapshot access succeeded after the early close. No live fills.
+
+Next obtain explicit approval for clock resynchronization and the exclusive handoff from v1.3. Verify v1.4 in Windows Chrome after handoff. Keep live execution pending synchronized clocks and a fresh regular-session stream.
+
 ## 2026-12-24 · v1.4 deterministic verification passed, live session pending
 
 Resumed clean at `4d747be5f653d39af0603eb58f2f269e02368e85`. The operator accepted buy-stop gap rejection and continued DAY instructions after logout. Updated the ticket and contract. A reused synthetic quote changed an in-memory trigger timestamp. Copying quote fields at the decision boundary resolved the browser failure. Added direct retry/replay and freshness boundary regressions.
