@@ -135,7 +135,9 @@ for (const version of [13, 14])
         );
         await page.getByLabel("Username").fill(name);
         await page.getByLabel("Password", { exact: true }).fill(password);
-        await page.getByLabel("Invitation code").fill(auth.invite());
+        const invitation = auth.invite();
+        await page.getByLabel("Invitation code").fill(" " + invitation + " ");
+        await page.context().clearCookies({ name: "__Host-entry" });
         await page.getByRole("button", { name: "Create account" }).click();
         await page.getByText("Eligible", { exact: true }).waitFor();
         assert.equal(
@@ -264,6 +266,7 @@ for (const version of [13, 14])
       await a.getByRole("button", { name: "Sign in" }).waitFor();
       await a.getByLabel("Username").fill("alice");
       await a.getByLabel("Password", { exact: true }).fill(password);
+      await a.context().clearCookies({ name: "__Host-entry" });
       await a.getByRole("button", { name: "Sign in" }).click();
       await a.locator(".account").filter({ hasText: afterBuy }).waitFor();
     },
