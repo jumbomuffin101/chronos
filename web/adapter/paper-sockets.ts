@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { supported, tickers, type MarketProvider, type Ticker } from "./market";
 import type { PaperAccount } from "./paper";
-import { Execution } from "./execution";
+import { ClockRollback, Execution } from "./execution";
 import { parseOrder, type PaperView } from "./paper-model";
 
 export function paperSockets(provider: MarketProvider, account?: PaperAccount) {
@@ -90,6 +90,10 @@ export function bindPaper(
       authorize?.(true);
       send({ result: account.submit(order, authorize) });
     } catch (e) {
+      if (e instanceof ClockRollback) {
+        send({ error: e.message });
+        return;
+      }
       send({
         error:
           e instanceof Error && e.message === "Order capacity reached"

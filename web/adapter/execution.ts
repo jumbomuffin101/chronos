@@ -67,6 +67,13 @@ function parse(raw: unknown): Command {
 }
 class Capacity extends Error {}
 class ExpiredCancel extends Error {}
+export class ClockRollback extends Error {
+  constructor() {
+    super(
+      "Clock moved backward. Check order status and retry after clock recovery.",
+    );
+  }
+}
 function initial() {
   const state = empty();
   return {
@@ -290,6 +297,7 @@ export class Execution {
   private retries = new Map<string, { cmd: Command; result: Decision }>();
   private ids = new Set<string>();
   private started: number;
+  private lastWall: number;
   constructor(
     private auth: Identity,
     private account: string,
@@ -298,6 +306,7 @@ export class Execution {
     private config: Model = model(),
   ) {
     this.started = auth.now();
+    this.lastWall = this.started;
     this.config = model(config.bps, config.fee);
     requireAccess(auth.version === 14);
     const db = auth.db;
@@ -318,6 +327,16 @@ export class Execution {
       this.install(next);
     }
     this.verify();
+    this.lastWall = Math.max(this.lastWall, this.book.at);
+  }
+  // Live samples only. Replay validates the recorded chronology in reduce().
+  // Never clamp a decision to the previous timestamp or shift provider time.
+  private wallTime() {
+    const now = this.auth.now();
+    requireAccess(Number.isSafeInteger(now));
+    if (now < this.lastWall) return null;
+    this.lastWall = now;
+    return now;
   }
   private verify(seq = this.seq, tail = this.tail) {
     const head = this.auth.db
@@ -365,6 +384,7 @@ export class Execution {
   ) {
     requireAccess(!this.failed);
     let writing = false;
+    let rollback: ClockRollback | undefined;
     try {
       const next = this.auth.transaction(() => {
         if (cmd) requireAccess(authorize?.(true) === this.account);
@@ -378,8 +398,13 @@ export class Execution {
         );
         writing = true;
         this.verify();
+        const at = this.wallTime();
+        if (at === null) {
+          rollback = new ClockRollback();
+          throw rollback;
+        }
         const input = {
-          at: this.auth.now(),
+          at,
           // A provider may reuse its quote object. Keep committed decisions
           // and trigger timestamps independent of later feed updates.
           ref: {
@@ -414,6 +439,12 @@ export class Execution {
       if (next) this.install(next);
       return next?.rows[0];
     } catch (e) {
+      // Only our own prewrite refusal after a successful SQL rollback is safe.
+      // A ROLLBACK failure replaces the exception and still latches the writer.
+      if (rollback && e === rollback) {
+        if (!cmd) return;
+        throw e;
+      }
       if (e instanceof ExpiredCancel) {
         this.expire();
         throw e;
@@ -457,12 +488,15 @@ export class Execution {
     return ref;
   }
   expire() {
+    if (this.failed) return;
+    const now = this.wallTime();
     const first = this.book.live.values().next().value;
-    if (first && expired(first, this.auth.now()))
+    if (now !== null && first && expired(first, now))
       this.run(first.ticker, { connected: false, quote: null });
   }
   observe(t: Ticker) {
     if (this.failed) return;
+    const now = this.wallTime();
     const ref = this.reference(t),
       time = Date.parse(ref.quote?.at ?? "");
     if (
@@ -472,7 +506,7 @@ export class Execution {
     )
       return;
     this.seen.set(t, time);
-    if (!this.book.live.size || reason(ref, this.auth.now())) return;
+    if (now === null || !this.book.live.size || reason(ref, now)) return;
     // Avoid acquiring a SQLite write lock for an ineligible price.
     for (const o of this.book.live.values()) {
       if (o.ticker !== t) continue;
@@ -498,12 +532,14 @@ export class Execution {
   view(t: Ticker) {
     requireAccess(!this.failed);
     const b = this.book;
+    const now = this.wallTime();
     const v = portfolio(
       b.state,
       b.opening,
       b.startDay,
-      (s) => this.current(s),
-      this.auth.now(),
+      (s) =>
+        now === null ? { connected: false, quote: null } : this.current(s),
+      this.lastWall,
       this.source,
       t,
       this.lastValid,
@@ -513,6 +549,7 @@ export class Execution {
     for (const p of v.positions) p.reserved = reserved(b, p.ticker).shares;
     return {
       ...v,
+      reason: now === null ? "Waiting for clock recovery" : v.reason,
       model: this.config,
       active: [...b.live.values()],
       reserved: String(reserved(b, t).cash),
