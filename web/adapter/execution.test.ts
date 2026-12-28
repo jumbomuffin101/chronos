@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Identity, token, digest } from "./identity";
-import { Execution, model } from "./execution";
+import { ClockRollback, Execution, model } from "./execution";
 import { modeled, type Reference } from "./paper-model";
 
 const start = Date.parse("2026-12-21T18:00:00Z");
@@ -64,12 +64,139 @@ async function setup(startAt = start) {
       now = ms;
       engine.expire();
     },
+    setClock(ms: number) {
+      now = ms;
+    },
     close() {
       now = start + 4 * 3600000;
       engine.expire();
     },
   };
 }
+test("rollback refuses commands without spending, releasing holds or consuming retries", async () => {
+  for (const step of [1, 1229]) {
+    const f = await setup();
+    try {
+      const at = start + 3000;
+      f.advanceTo(at);
+      f.submit(buy);
+      const r = f.submit({ ...limit, id: "held-limit" });
+      f.submit({ ...stop, id: "held-stop", side: "sell", level: "90000000" });
+      const cancel = { id: "rollback-cancel", cancel: r.orderId };
+      const before = f.view();
+      const batches = () =>
+        f.db.prepare("SELECT * FROM executions ORDER BY seq").all();
+      const original = batches();
+      f.advanceTo(at - step);
+      assert.throws(() => f.submit(cancel), ClockRollback);
+      assert.throws(() => f.submit({ ...buy, id: "new-order" }), ClockRollback);
+      assert.equal(f.engine.lookup(cancel.id), undefined);
+      assert.deepEqual(f.submit({ ...limit, id: "held-limit" }), r);
+      assert.throws(() => f.engine.submit(cancel, () => "other"));
+      const v = f.view();
+      assert.equal(v.reason, "Waiting for clock recovery");
+      assert.equal(v.cash, before.cash);
+      assert.equal(v.reserved, "200010000");
+      assert.equal(v.positions[0].reserved, 2);
+      assert.deepEqual(v.active, before.active);
+      assert.deepEqual(batches(), original);
+      f.advanceTo(at);
+      const result = f.submit(cancel);
+      assert.equal(result.status, "canceled");
+      assert.deepEqual(f.submit(cancel), result);
+      assert.equal(f.view().reserved, "0");
+      assert.equal(f.view().positions[0].reserved, 2);
+      assert.equal(batches().length, original.length + 1);
+    } finally {
+      f.db.close();
+    }
+  }
+});
+
+test("replay restores the time floor and a triggered stop needs a newer eligible quote", async () => {
+  const f = await setup();
+  try {
+    f.advanceTo(start + 2000);
+    f.submit({ ...stop, id: "rollback-stop" });
+    f.quote(105);
+    const before = f.view();
+    assert.equal(before.active[0].status, "triggered");
+    f.setClock(start + 500);
+    f.restart();
+    f.quote(102);
+    assert.throws(() => f.submit(buy), ClockRollback);
+    assert.deepEqual(f.view().active, before.active);
+    assert.equal(f.view().reserved, before.reserved);
+    f.advanceTo(start + 2100);
+    f.quote(104, 103, -1);
+    assert.equal(f.submit(buy).message, "Stale quote");
+    f.advanceTo(start + 13000);
+    f.quote(104, 103, 10001);
+    assert.equal(f.submit({ ...buy, id: "late-after" }).message, "Stale quote");
+    assert.equal(f.view().cash, before.cash);
+    f.quote(104);
+    f.engine.observe("MSFT");
+    f.restart();
+    const after = f.view();
+    assert.equal(after.active.length, 0);
+    assert.equal(after.history.filter((r) => r.status === "filled").length, 1);
+    assert.equal(after.positions[0].quantity, 2);
+    assert.equal(after.reserved, "0");
+  } finally {
+    f.db.close();
+  }
+});
+
+test("a rollback above the last commit defers crossing and DAY expiry until recovery", async () => {
+  const close = Date.parse("2026-12-28T21:00:00Z");
+  const f = await setup(close - 5000);
+  try {
+    f.submit(limit);
+    f.advanceTo(close - 1);
+    f.advanceTo(close - 1230);
+    f.quote(90);
+    assert.equal(f.view().count, 1);
+    f.advanceTo(close - 86400000);
+    assert.equal(f.view().active.length, 1);
+    f.advanceTo(close);
+    assert.equal(f.view().history[0].status, "expired");
+    assert.equal(f.view().reserved, "0");
+    f.advanceTo(close - 1);
+    f.quote(90);
+    f.restart();
+    assert.equal(f.view().count, 2);
+    assert.equal(f.view().cash, "100000000000");
+  } finally {
+    f.db.close();
+  }
+});
+
+test("a step during authorization rolls back, while a damaged tail still latches", async () => {
+  const f = await setup();
+  try {
+    f.advanceTo(start + 3000);
+    const cancel = { id: "race-cancel", cancel: f.submit(limit).orderId };
+    assert.throws(
+      () =>
+        f.engine.submit(cancel, (active) => {
+          if (active) f.setClock(start + 2000);
+          return f.guard();
+        }),
+      ClockRollback,
+    );
+    f.advanceTo(start + 3000);
+    assert.equal(f.view().count, 1);
+    f.db.exec("DELETE FROM executions WHERE seq=1");
+    f.setClock(start + 2000);
+    assert.throws(() => f.submit(cancel));
+    f.advanceTo(start + 4000);
+    assert.throws(f.view);
+    assert.throws(() => f.submit(cancel));
+    assert.throws(f.open);
+  } finally {
+    f.db.close();
+  }
+});
 test("adverse rounding, fixed fee, cost basis and exact retry after restart", async () => {
   const f = await setup();
   assert.deepEqual(modeled(1000001n, true, model()), {

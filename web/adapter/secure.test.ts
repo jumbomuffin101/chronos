@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { Identity, idle, token } from "./identity";
 import { host, secureServer } from "./secure-server";
@@ -44,6 +45,9 @@ for (const version of [13, 14] as const)
       const cert = readFileSync(join(dir, "cert")),
         key = readFileSync(join(dir, "key"));
       unlinkSync(join(dir, "key"));
+      // OpenSSL sets notBefore to the current second. Let the disposable
+      // certificate age past the observed 1.229 s WSL step before TLS checks.
+      await delay(1500);
       const auth = new Identity(":memory:", () => now, version);
       let ask = 100;
       let observe: ((t: "AAPL") => void) | undefined;
@@ -326,6 +330,17 @@ for (const version of [13, 14] as const)
           (await send(b, { lookup: "pending-id" })).result,
           undefined,
         );
+        // The session is still valid, but the engine observed a later wall time.
+        now += 2000;
+        observe!("AAPL");
+        now -= 1229;
+        const deferred = await send(tab, cancel);
+        assert.match(deferred.error ?? "", /Clock moved backward/);
+        assert.equal(deferred.reason, "Waiting for clock recovery");
+        assert.equal(deferred.count, r.count);
+        assert.equal(deferred.reserved, r.reserved);
+        assert.equal(deferred.result, undefined);
+        now += 1229;
         assert.equal((await send(tab, cancel)).reserved, "0");
         assert.equal((await send(a, cancel)).result?.status, "canceled");
         const rest = await send(a, {
