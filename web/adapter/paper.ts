@@ -16,7 +16,7 @@ import {
 } from "./paper-model";
 
 const initial = 100000000000n;
-function empty() {
+export function empty() {
   return {
     cash: initial,
     realized: 0n,
@@ -24,7 +24,7 @@ function empty() {
   };
 }
 type State = ReturnType<typeof empty>;
-const divide = (n: bigint, d: number) =>
+export const divide = (n: bigint, d: number) =>
   (n + BigInt(Math.floor(d / 2))) / BigInt(d);
 
 function decide(
@@ -226,63 +226,87 @@ export class PaperAccount {
   }
   view(ticker: Ticker): PaperView {
     if (this.failed) throw Error("Paper account locked");
-    const now = this.clock(),
-      positions: Portfolio["positions"] = [];
-    const { cash, lots, realized } = this.state;
-    const opening = day(now) === this.startDay ? this.opening : this.state;
-    let equity = cash,
-      unrealized = 0n,
-      prior = opening.cash,
-      valid = true,
-      daily = true;
-    for (const symbol of tickers) {
-      const lot = lots.get(symbol),
-        before = opening.lots.get(symbol);
-      if (!lot && !before) continue;
-      const ref = this.reference(symbol),
-        why = referenceStatus(ref, now);
-      if (before) {
-        const prev = micros(ref.previous ?? null);
-        if (!prev || why) daily = false;
-        else prior += prev * BigInt(before.quantity);
-      }
-      if (!lot) continue;
-      const mark = why ? null : micros(ref.quote!.bid);
-      const value = mark === null ? null : mark * BigInt(lot.quantity);
-      if (value === null) valid = false;
-      else {
-        equity += value;
-        unrealized += value - lot.cost;
-      }
-      positions.push({
-        ticker: symbol,
-        quantity: lot.quantity,
-        average: String(divide(lot.cost, lot.quantity)),
-        mark: mark?.toString() ?? null,
-        pnl: value === null ? null : String(value - lot.cost),
-        reason: why,
-      });
-    }
-    const ref = this.reference(ticker);
-    const blocked = referenceStatus(ref, now);
-    if (!blocked && ref.quote) this.lastValid.set(ticker, ref.quote.at);
-    return {
+    return portfolio(
+      this.state,
+      this.opening,
+      this.startDay,
+      this.reference,
+      this.clock(),
+      this.source,
       ticker,
-      lastValidAt: this.lastValid.get(ticker) ?? null,
-      source: this.source,
-      cash: String(cash),
-      realized: String(realized),
-      positions,
-      equity: valid ? String(equity) : null,
-      unrealized: valid ? String(unrealized) : null,
-      daily: valid && daily ? String(equity - prior) : null,
-      history: this.recent,
-      count: this.events.size,
-      quote: ref.quote,
-      reason: blocked,
-    };
+      this.lastValid,
+      this.recent,
+      this.events.size,
+    );
   }
   close() {
     if (this.account === undefined) this.db.close();
   }
+}
+export function portfolio(
+  state: State,
+  start: State,
+  startDay: string,
+  reference: (t: Ticker) => Reference,
+  now: number,
+  source: Decision["source"],
+  ticker: Ticker,
+  lastValid: Map<Ticker, string>,
+  recent: Decision[],
+  count: number,
+): PaperView {
+  const positions: Portfolio["positions"] = [];
+  const { cash, lots, realized } = state;
+  const opening = day(now) === startDay ? start : state;
+  let equity = cash,
+    unrealized = 0n,
+    prior = opening.cash,
+    valid = true,
+    daily = true;
+  for (const symbol of tickers) {
+    const lot = lots.get(symbol),
+      before = opening.lots.get(symbol);
+    if (!lot && !before) continue;
+    const ref = reference(symbol),
+      why = referenceStatus(ref, now);
+    if (before) {
+      const prev = micros(ref.previous ?? null);
+      if (!prev || why) daily = false;
+      else prior += prev * BigInt(before.quantity);
+    }
+    if (!lot) continue;
+    const mark = why ? null : micros(ref.quote!.bid);
+    const value = mark === null ? null : mark * BigInt(lot.quantity);
+    if (value === null) valid = false;
+    else {
+      equity += value;
+      unrealized += value - lot.cost;
+    }
+    positions.push({
+      ticker: symbol,
+      quantity: lot.quantity,
+      average: String(divide(lot.cost, lot.quantity)),
+      mark: mark?.toString() ?? null,
+      pnl: value === null ? null : String(value - lot.cost),
+      reason: why,
+    });
+  }
+  const ref = reference(ticker);
+  const blocked = referenceStatus(ref, now);
+  if (!blocked && ref.quote) lastValid.set(ticker, ref.quote.at);
+  return {
+    ticker,
+    lastValidAt: lastValid.get(ticker) ?? null,
+    source: source,
+    cash: String(cash),
+    realized: String(realized),
+    positions,
+    equity: valid ? String(equity) : null,
+    unrealized: valid ? String(unrealized) : null,
+    daily: valid && daily ? String(equity - prior) : null,
+    history: recent,
+    count: count,
+    quote: ref.quote,
+    reason: blocked,
+  };
 }

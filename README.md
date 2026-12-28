@@ -5,6 +5,8 @@ It matches limit and market orders, checks account risk and publishes
 private execution reports and public best-book updates. It handles no
 real financial transactions.
 
+**v1.4 execution preview** adds simulated DAY limits, stop-market orders, cancellation and reservations on a separate authenticated ledger. Read the [execution contract and operator instructions](docs/v1.4-execution.md) before starting. Existing launchers keep their original accounting rules.
+
 **v1.3 local authentication preview** uses a separate HTTPS-only paper terminal, invitation-only accounts and isolated storage. Follow the [private terminal guide](docs/v1.3-local-auth.md). The original v1.2 launcher below remains a separate single-account simulator.
 
 **Local terminal v1.2** separates a $100,000 paper account using Alpaca IEX reference quotes from the original C++ Exchange Simulation.

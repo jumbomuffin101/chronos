@@ -6,6 +6,8 @@
     "node": ">=22.13.0 <23"
   },
   "scripts": {
+    "execution": "tsx adapter/secure.ts execution",
+    "invite:execution": "tsx adapter/secure.ts execution invite",
     "secure": "tsx adapter/secure.ts",
     "invite": "tsx adapter/secure.ts invite",
     "dev": "next dev --hostname 127.0.0.1",

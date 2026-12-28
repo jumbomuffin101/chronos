@@ -139,7 +139,20 @@ export type Decision = Request & {
   at: number;
   quote: Quote | null;
   connected: boolean;
-  status: "filled" | "rejected";
+  status:
+    "filled" | "rejected" | "pending" | "triggered" | "expired" | "canceled";
+  orderId?: string;
+  kind?: Kind;
+  level?: string;
+  created?: number;
+  version?: number;
+  hold?: string;
+  fee?: string;
+  slip?: string;
+  trigger?: Quote;
+  triggerAt?: number;
+  request?: string;
+  model?: Model;
   message: string;
   price: string | null;
 };
@@ -152,6 +165,7 @@ export type Portfolio = {
   positions: {
     ticker: Ticker;
     quantity: number;
+    reserved?: number;
     average: string;
     mark: string | null;
     pnl: string | null;
@@ -161,6 +175,9 @@ export type Portfolio = {
   count: number;
 };
 export type PaperView = Portfolio & {
+  active?: Decision[];
+  reserved?: string;
+  model?: Model;
   lastValidAt: string | null;
   ticker: Ticker;
   quote: Quote | null;
@@ -170,3 +187,15 @@ export type PaperView = Portfolio & {
   error?: string;
   lookup?: string;
 };
+export type Kind = "market" | "limit" | "stop";
+export type Model = { bps: number; fee: string };
+export function level(raw: string) {
+  const m = /^(0|[1-9]\d{0,7})(?:\.(\d{1,6}))?$/.exec(raw);
+  if (!m) return null;
+  const n = BigInt(m[1]) * 1000000n + BigInt((m[2] ?? "").padEnd(6, "0"));
+  return n > 0n && n <= 10000000000000n ? n : null;
+}
+export function modeled(base: bigint, buy: boolean, m: Model) {
+  const slip = (base * BigInt(m.bps) + 9999n) / 10000n;
+  return { price: buy ? base + slip : base - slip, slip };
+}

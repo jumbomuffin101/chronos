@@ -1,1 +1,2 @@
 scripts/chronos-local.sh text eol=lf
+scripts/chronos-execution.sh text eol=lf

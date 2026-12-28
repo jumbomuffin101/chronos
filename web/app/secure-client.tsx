@@ -12,10 +12,10 @@ async function start() {
   for (const key of Object.keys(sessionStorage))
     if (key.startsWith("chronos.pending.") && key !== pendingKey)
       sessionStorage.removeItem(key);
-  async function post(path: string, data: object) {
+  async function post(path: string, data: object, proof = csrf) {
     const res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF": csrf },
+      headers: { "Content-Type": "application/json", "X-CSRF": proof },
       body: JSON.stringify(data),
     });
     if (!res.ok) {
@@ -36,14 +36,35 @@ async function start() {
         className="auth-card"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
           const fields = Object.fromEntries(new FormData(e.currentTarget));
+          if (signup) {
+            const code = String(fields.invitation).trim();
+            if (!/^[-\w]{43}$/.test(code)) {
+              setMessage("Paste only the 43-character invitation code.");
+              return;
+            }
+            fields.invitation = code;
+          }
           setBusy(true);
           try {
-            await post(signup ? "/signup" : "/login", fields);
+            // The anonymous entry cookie can expire while this form is open.
+            // Obtain the current proof before sending credentials, never retry a POST.
+            const bootstrap = await fetch("/session", { cache: "no-store" });
+            if (!bootstrap.ok) throw Error();
+            const current = await bootstrap.json();
+            if (current.name) {
+              location.replace("/");
+              return;
+            }
+            if (typeof current.csrf !== "string") throw Error();
+            await post(signup ? "/signup" : "/login", fields, current.csrf);
             location.replace("/");
           } catch {
             setMessage(
-              "Unable to sign in. Check your details or try again later.",
+              signup
+                ? "Registration failed. Check your username and use an unused v1.4 invitation issued within 15 minutes."
+                : "Check your v1.4 username and password. For a new account, choose Use an invitation.",
             );
             setBusy(false);
           }
@@ -74,7 +95,8 @@ async function start() {
           <>
             <small>
               Use 3–32 letters, digits or underscores for your username and at
-              least 15 characters for your password.
+              least 15 characters for your password. Each v1.4 code works once
+              and expires after 15 minutes.
             </small>
             <label>
               Invitation code
