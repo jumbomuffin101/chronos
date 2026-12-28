@@ -1,5 +1,21 @@
 # Chronos execution ledger
 
+## 2026-12-28 · PR #3 submission
+
+The operator authorized the scoped branch update. `fc5383a` handles backward clock movement and `3d47b1f` covers the engine and authenticated socket. The four files matched the previously validated Linux copy. The independent audit reproduced the archived accounting again. A submission-time local rerun reached production build before WSL reported I/O errors under severe host disk pressure. The rerun is incomplete. Preserve the prior successful results separately and check both GitHub Actions workflows on the new head. The running installation was left in place. Verify local storage health before any installation.
+
+## 2026-12-28 · Local clock correction on top of 7f183e0
+
+Reproduced the original permanent latch. A verified prewrite clock refusal now rolls back without consuming a request ID or changing holds. The same authenticated tab canceled successfully after catch-up. Damaged storage still latched after time recovered. A separate in-memory probe that forced SQL ROLLBACK itself to fail also left the writer locked. See the [live report and local retest](v1.4-live-verification.md) for replay, performance and first failures.
+
+Storage Debug, Release and ASan/UBSan passed 391/391 each, with no sanitizer diagnostics. POSIX authority passed 12/12 and three independent gateway checks agreed. Linux Node 22.22.3 passed npm ci, typecheck, lint, formatting, production build, 26 focused tests, 64 total web tests, seven browser/launcher tests and one two-run durable recovery test. Both runs reached LSN 44 with the same state digest. Four new execution cases account for the increase from 60 to 64. No skipped web tests.
+
+The personal server continued running the original build. Verification used isolated storage and replayed a copy of the live evidence. No new provider connection was opened. Next, obtain Git authorization for the seven files and rerun hosted checks on the corrected head before merge review.
+
+## 2026-12-28 · Live execution review
+
+Both hosted workflows passed at `7f183e0`. [Live verification](v1.4-live-verification.md) reconciled five TSLA paper fills, both natural crossings and two disposable accounts across restart. The personal server is restored. Hold PR #3 for a reproduced account availability failure after a backward clock step. Next, review clock handling and verify cancellation and expiry across rollback without relaxing storage checks.
+
 ## 2026-12-26 · PR #3 follow-up
 
 The operator confirmed personal registration, sign-in and the advanced ticket in Windows Chrome. The WSL launcher and active-store checks are in `3c63dc2`, entry proof renewal in `8991b6b` and root navigation in `8f7c8a9`. A Windows checkout with autocrlf enabled reproduced the LF launcher byte for byte.
