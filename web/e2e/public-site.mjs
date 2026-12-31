@@ -6,6 +6,8 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tsImport } from "tsx/esm/api";
 import { setTimeout as delay } from "node:timers/promises";
 test(
   "public production build isolates real historical references, synthetic orders and reports",
@@ -40,6 +42,57 @@ test(
       /connect-src 'self'/,
     );
     assert.equal(home.headers.get("set-cookie"), null);
+    // Full response bytes from the prerendered route bodies at 59ba2f0.
+    const samples = {
+      "bars-hold.json":
+        "76f3f5b694ff45c7265ec37b27aaa29159d83e4500090a21e37aacc72b766708",
+      "bars.json":
+        "1cb069aaca58ac596a90ce37059366249e6e806c9d144d9737aba1013ad0cdc0",
+      "gaps-hold.json":
+        "6820fb701915c8d77a9f0957508443f2aa7f836c0678c3b5081cfb66a7c25b16",
+      "gaps.json":
+        "2c80b2629f9b1446a02ff6d44b17793a0a16e9791b4c2633290f7cb44421144b",
+      "slow-hold.json":
+        "41fa3fdc2aede575b3e8f75ed8e3a70b0b9bec9dd7b0ad7161c28e6ae4a7dc05",
+      "slow.json":
+        "6acacd2c9e33a27a530cb6d20c524849a8ce87c1a9c92ee3a9948ea3e7060f5d",
+      "swing-hold.json":
+        "41fa3fdc2aede575b3e8f75ed8e3a70b0b9bec9dd7b0ad7161c28e6ae4a7dc05",
+      "swing.json":
+        "fc85f475c3301a57491b1b0f5c9fb375749e893e90732ea7b402c20226dae881",
+      "trend-hold.json":
+        "41fa3fdc2aede575b3e8f75ed8e3a70b0b9bec9dd7b0ad7161c28e6ae4a7dc05",
+      "trend.json":
+        "9dead76456789e4844d1d5669765ccadb7530db5bbcc4cff269b78e1aa196747",
+    };
+    const routes = JSON.parse(
+      readFileSync(".next/server/app-paths-manifest.json", "utf8"),
+    );
+    assert.ok(
+      !Object.keys(routes).some((path) => path.startsWith("/samples/")),
+    );
+    const { validate, pair } = await tsImport(
+      "../research/validate.ts",
+      import.meta.url,
+    );
+    async function sample(name) {
+      const response = await fetch(base + "/samples/" + name);
+      assert.equal(response.status, 200, name);
+      assert.match(
+        response.headers.get("content-type"),
+        /^application\/json\b/,
+      );
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(
+        createHash("sha256").update(bytes).digest("hex"),
+        samples[name],
+        name,
+      );
+      return validate(bytes.toString("utf8"));
+    }
+    for (const id of ["bars", "gaps", "slow", "swing", "trend"]) {
+      pair(await sample(id + ".json"), await sample(id + "-hold.json"));
+    }
     for (const path of [
       "/api/session",
       "/api/health",
