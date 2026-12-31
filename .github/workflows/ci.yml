@@ -85,6 +85,16 @@ jobs:
           npm run build
           npm run test:e2e
           npm run test:recovery
+      - name: Verify public production build and browser isolation
+        if: matrix.preset == 'debug'
+        working-directory: web
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          CHRONOS_PUBLIC_SITE: '1'
+        run: |
+          npx --no-install prettier --check site research
+          npm run build
+          node --test e2e/public-site.mjs
       - name: Retain discovery and test evidence
         if: always()
         uses: actions/upload-artifact@v4
