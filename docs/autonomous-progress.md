@@ -1,5 +1,30 @@
 # Chronos execution ledger
 
+## 2026-12-29 · v1.5 offline research
+
+Active scope and evidence in the [v1.5 ledger](v1.5-progress.md) and [plan](../.agent/v1.5.md).
+Remote main now includes PR #3 at fa01b8b. The December 28 submission notes below are historical.
+
+5C passed 47 focused synthetic and regression checks on the unstaged working tree.
+The [offline experiment](v1.5-replay.md) uses a later quote and assumed full size.
+No live service or account changes.
+
+5D now adds offline equity, drawdowns, closed trades, one-share comparison and reproducible reports.
+58/58 focused tests passed including independent timezone runs. See the v1.5 ledger for
+the initial duration defect, correction and synthetic evidence.
+
+## 2026-12-30 · v1.5 Phase 5E checkpoint
+
+Standalone [Research](v1.5-replay.md#5e--read-only-research-dashboard) passed the local inspection gate. The web suite passed 102/102 and the separate Research Playwright test passed at three widths. See [evidence and limitations](v1.5-progress.md). Personal port 8443 was already unavailable on resumption. Left it untouched. No deployment, account operation or Git publication. Hold for review.
+
+## 2026-12-30 · v1.5 Phase 5F.2 checkpoint
+
+Restored the approved existing personal terminal. Verified trusted Windows Chrome navigation and unchanged database evidence without a personal login. Local web validation passed 105/105, browser 8/8 and recovery 1/1. Research checks include observable quote coverage and benchmark gaps. The launcher excludes offline inputs to preserve the installed build identity. See the [validation ledger and PR draft](v1.5-progress.md). Hold for Git authorization. No hosted run or publication.
+
+## 2026-12-30 · v1.5 Phase 5F.1 checkpoint
+
+Local file imports and comparison passed 66 focused tests and one multi-viewport Playwright test. The [research ledger](v1.5-progress.md) records the bounded historical IEX replay, data rights limits, disk checks and offline 8443 diagnosis. No personal restart or publication. Hold for review.
+
 ## 2026-12-28 · PR #3 submission
 
 The operator authorized the scoped branch update. `fc5383a` handles backward clock movement and `3d47b1f` covers the engine and authenticated socket. The four files matched the previously validated Linux copy. The independent audit reproduced the archived accounting again. A submission-time local rerun reached production build before WSL reported I/O errors under severe host disk pressure. The rerun is incomplete. Preserve the prior successful results separately and check both GitHub Actions workflows on the new head. The running installation was left in place. Verify local storage health before any installation.

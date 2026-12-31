@@ -17,7 +17,13 @@ if [[ ! -e "$runtime" ]]; then mkdir -m 700 -p "$runtime"; fi
 [[ ! -L "$runtime" && $(stat -c '%u:%a' "$runtime") == "$UID:700" ]] ||
   { echo "Expected a private, owned chronos-v14 directory (0700)." >&2; exit 1; }
 # Include only tracked web inputs. Never copy node_modules, .env or local data.
-inputs() { git ls-files -z -- web/adapter web/app web/package.json web/package-lock.json web/tsconfig.json; }
+# Offline Research sources and fixtures do not belong to the personal terminal.
+# Keep them out of both the installation archive and its content digest.
+inputs() {
+  git ls-files -z -- web/adapter web/app web/package.json web/package-lock.json web/tsconfig.json \
+    ':(exclude)web/adapter/research/**' ':(exclude)web/adapter/research.test.ts' \
+    ':(exclude)web/adapter/research-*.test.ts'
+}
 digest() { inputs | xargs -0 sha256sum | sha256sum | cut -d' ' -f1; }
 id=$(digest)
 app="$runtime/app-$id"
