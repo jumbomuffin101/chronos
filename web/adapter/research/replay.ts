@@ -18,6 +18,7 @@ export function replay(history: History) {
       canonical({ schema: "chronos.replay/1", dataset: manifest.sha256 }),
     );
   let hash = trace();
+  let digest: string | undefined;
   let cursor = 0;
   let now: string | null = null;
   function step(): Frame | null {
@@ -30,16 +31,20 @@ export function replay(history: History) {
   }
   function result() {
     if (cursor !== events.length) throw Error("incomplete replay");
+    // A complete trace cannot advance. Finalize it once, including in
+    // browsers where the SHA-256 implementation has no Hash.copy().
+    digest ??= hash.digest("hex");
     return Object.freeze({
       processed: cursor,
       now,
-      sha256: hash.copy().digest("hex"),
+      sha256: digest,
     });
   }
   function reset() {
     cursor = 0;
     now = null;
     hash = trace();
+    digest = undefined;
   }
   return Object.freeze({
     step,

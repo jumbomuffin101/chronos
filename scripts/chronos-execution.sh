@@ -22,7 +22,9 @@ if [[ ! -e "$runtime" ]]; then mkdir -m 700 -p "$runtime"; fi
 inputs() {
   git ls-files -z -- web/adapter web/app web/package.json web/package-lock.json web/tsconfig.json \
     ':(exclude)web/adapter/research/**' ':(exclude)web/adapter/research.test.ts' \
-    ':(exclude)web/adapter/research-*.test.ts'
+    ':(exclude)web/adapter/research-*.test.ts' \
+    ':(exclude)web/app/**/*.site.tsx' ':(exclude)web/app/**/*.site.ts' \
+    ':(exclude)web/app/*.site.tsx' ':(exclude)web/app/*.site.ts'
 }
 digest() { inputs | xargs -0 sha256sum | sha256sum | cut -d' ' -f1; }
 id=$(digest)

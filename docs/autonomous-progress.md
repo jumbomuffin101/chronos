@@ -1,5 +1,13 @@
 # Chronos execution ledger
 
+## 2026-12-31 · Public website review
+
+Local branch `codex/chronos-public-website` from main 8a229a5. [Hosting and verification](public-website.md) cover the public Next.js route selection, ECB provenance, private-service separation and preview commands. The existing deployment is unchanged. Next step is operator review before Git publication or any Vercel action.
+
+WSL Node 22.22.3 with existing dependencies and the Debug gateway passed typecheck, lint, formatting, 105 web tests, 8 local end-to-end tests, 1 durable recovery test and the public Playwright test at 1440, 768 and 390 px. Both Next production modes and standalone Research built. The initial local end-to-end run failed on a temporary dependency symlink outside the Turbopack root. Reusing dependencies inside the isolated test root fixed discovery. The first CSV test exposed unsupported Hash.copy in the browser. Complete replay now finalizes once and caches the digest until reset. CLI and browser report hashes matched.
+
+Windows Chrome loaded the existing trusted login and both Research listeners. The projected execution launcher digest including untracked files matched the previous digest. No personal account access or public data subscription was required.
+
 ## 2026-12-29 · v1.5 offline research
 
 Active scope and evidence in the [v1.5 ledger](v1.5-progress.md) and [plan](../.agent/v1.5.md).
