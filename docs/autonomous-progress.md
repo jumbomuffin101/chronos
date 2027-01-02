@@ -1,5 +1,11 @@
 # Chronos execution ledger
 
+## 2026-12-31 · Static Research samples hotfix
+
+On merged main 59ba2f0, Next 16.4.6 produced ten valid responses but the sample handler's route.js.nft.json included a nonexistent route_client-reference-manifest.js. Vercel CLI 69.11.1 reproduced the packaging ENOENT locally. Retain both public page extensions for route isolation. A single extension separately failed webpack with pageExtensions.flatMap. Generate static files in the public production build instead of registering a sample route.
+
+Isolated Node 22.22.3 checks passed production build, public Playwright at three widths, typecheck, lint, formatting and 105 web tests after supplying the omitted test gateway binary. Local Vercel packaging passed both with the default CLI builder and NEXT_ENABLE_ADAPTER=1 using unlinked test settings. All ten output files matched the previous response bodies byte for byte. No missing app trace files remained. Next steps are GitHub review and CI under deployment safeguards, then separate merge and deployment decisions.
+
 ## 2026-12-31 · Public website review
 
 Local branch `codex/chronos-public-website` from main 8a229a5. [Hosting and verification](public-website.md) cover the public Next.js route selection, ECB provenance, private-service separation and preview commands. The existing deployment is unchanged. Next step is operator review before Git publication or any Vercel action.

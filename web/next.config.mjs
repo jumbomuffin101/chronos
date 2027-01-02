@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 const hosted =
   process.env.VERCEL === "1" || process.env.CHRONOS_PUBLIC_SITE === "1";
 
@@ -45,4 +46,16 @@ const nextConfig = {
   devIndicators: false,
   turbopack: { root: dirname(fileURLToPath(import.meta.url)) },
 };
-export default nextConfig;
+export default async function config(phase) {
+  // Generate before Next and the hosting adapter inventory public files.
+  // Never write assets on a request or when starting a built application.
+  if (hosted && phase === PHASE_PRODUCTION_BUILD) {
+    const { tsImport } = await import("tsx/esm/api");
+    const { generateSamples } = await tsImport(
+      "./research/generate-samples.ts",
+      import.meta.url,
+    );
+    await generateSamples();
+  }
+  return nextConfig;
+}
